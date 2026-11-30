@@ -28,6 +28,7 @@ export default async function DfdDetalhePage({
       itens: {
         include: {
           categoria: { include: { setorTecnico: { select: { nome: true } } } },
+          substituicaoPor: { select: { nome: true } },
           trocaOP: true,
         },
         orderBy: { createdAt: "asc" },
@@ -80,10 +81,29 @@ export default async function DfdDetalhePage({
 
   const total = dfd.itens.reduce((s, it) => s + Number(it.valorTotal), 0);
 
+  const fasePadraoNaoAprovado = {
+    label:
+      dfd.status === "AGUARDANDO_APROVACAO"
+        ? "DFD Aguardando Aprovação da PROAD"
+        : dfd.status === "REPROVADO"
+          ? "DFD Devolvido para Ajustes"
+          : "DFD em Rascunho",
+    badge: (dfd.status === "REPROVADO" ? "danger" : "neutral") as
+      | "ok"
+      | "warn"
+      | "danger"
+      | "neutral",
+    executado: false,
+  };
+
   const fasesPorItem =
     dfd.status === "APROVADO"
-      ? Object.fromEntries(await Promise.all(dfd.itens.map(async (it) => [it.id, await resolverFaseItemDfd(it.id)] as const)))
-      : {};
+      ? Object.fromEntries(
+          await Promise.all(
+            dfd.itens.map(async (it) => [it.id, await resolverFaseItemDfd(it.id)] as const),
+          ),
+        )
+      : Object.fromEntries(dfd.itens.map((it) => [it.id, fasePadraoNaoAprovado] as const));
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -158,6 +178,45 @@ export default async function DfdDetalhePage({
                     Agência: {it.recursoExtraAgencia} · Conta: {it.recursoExtraConta}
                   </p>
                 )}
+                {it.itemSubstituidoNome && (
+                  <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-700 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#003366]">
+                      <span>
+                        {it.substituicaoPor?.nome
+                          ? `🔄 Item substituído pelo Setor Técnico (${it.substituicaoPor.nome})`
+                          : "🔄 Item padronizado / mesclado ao catálogo pela PROAD"}
+                      </span>
+                      {it.substituicaoEm && (
+                        <span className="font-normal text-[11px] text-slate-500">
+                          • em {formatarDataHora(it.substituicaoEm)}
+                        </span>
+                      )}
+                    </div>
+                    <p>
+                      <span className="font-medium text-slate-600">
+                        Item original demandado pela unidade:
+                      </span>{" "}
+                      <span className="font-semibold text-slate-800">
+                        &ldquo;{it.itemSubstituidoNome}&rdquo;
+                      </span>
+                      {it.itemSubstituidoTipoBem &&
+                        it.tipoBem &&
+                        it.itemSubstituidoTipoBem !== it.tipoBem && (
+                          <span className="ml-1 text-[11px] text-slate-500">
+                            (Classificação ajustada:{" "}
+                            {it.itemSubstituidoTipoBem === "CONSUMO" ? "Consumo" : "Permanente"} →{" "}
+                            {it.tipoBem === "CONSUMO" ? "Consumo" : "Permanente"})
+                          </span>
+                        )}
+                    </p>
+                    {it.substituicaoJustificativa && (
+                      <p className="text-[11px] text-slate-600">
+                        <span className="font-medium">Registro:</span>{" "}
+                        {it.substituicaoJustificativa}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <p className="mt-1 whitespace-pre-wrap font-mono text-xs italic text-slate-500">
                   {it.correlacao}
                 </p>
@@ -208,27 +267,45 @@ export default async function DfdDetalhePage({
                 )}
               </div>
             </div>
-            {fasesPorItem[it.id] && sessao.tipo === "UNIDADE" && (
+            {fasesPorItem[it.id] && (
               <>
                 <ItemFaseDetalhe
                   itemId={it.id}
                   fase={fasesPorItem[it.id]}
-                  podeConfirmarEntrega={sessao.permissoes ? sessao.permissoes.podeConfirmarEntrega : true}
+                  podeConfirmarEntrega={
+                    sessao.tipo === "UNIDADE" &&
+                    (sessao.permissoes ? sessao.permissoes.podeConfirmarEntrega : true)
+                  }
                 />
-                {it.enquadramento === "OP" && it.tipo === "MATERIAL" && !fasesPorItem[it.id].executado && (
-                  <TrocaOPPainel
-                    itemDfdId={it.id}
-                    itemNome={it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)"}
-                    valorAtual={Number(it.valorTotal)}
-                    trocaOP={
-                      it.trocaOP
-                        ? { status: it.trocaOP.status, itemBNome: it.trocaOP.itemBNome, motivo: it.trocaOP.analiseProadInicialMotivo ?? it.trocaOP.analiseProadFinalMotivo ?? null }
-                        : null
-                    }
-                    categorias={categorias.map((c) => ({ id: c.id, nome: c.nome }))}
-                    itensCatalogo={itensCatalogo.map((c) => ({ id: c.id, item: c.item, categoriaNome: c.categoria.nome, valor: Number(c.valor) }))}
-                  />
-                )}
+                {sessao.tipo === "UNIDADE" &&
+                  it.enquadramento === "OP" &&
+                  it.tipo === "MATERIAL" &&
+                  !fasesPorItem[it.id].executado && (
+                    <TrocaOPPainel
+                      itemDfdId={it.id}
+                      itemNome={it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)"}
+                      valorAtual={Number(it.valorTotal)}
+                      trocaOP={
+                        it.trocaOP
+                          ? {
+                              status: it.trocaOP.status,
+                              itemBNome: it.trocaOP.itemBNome,
+                              motivo:
+                                it.trocaOP.analiseProadInicialMotivo ??
+                                it.trocaOP.analiseProadFinalMotivo ??
+                                null,
+                            }
+                          : null
+                      }
+                      categorias={categorias.map((c) => ({ id: c.id, nome: c.nome }))}
+                      itensCatalogo={itensCatalogo.map((c) => ({
+                        id: c.id,
+                        item: c.item,
+                        categoriaNome: c.categoria.nome,
+                        valor: Number(c.valor),
+                      }))}
+                    />
+                  )}
               </>
             )}
           </div>

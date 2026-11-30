@@ -63,6 +63,8 @@ export async function carregarDfdParaPdf(dfdId: string): Promise<ResultadoCarreg
         recursoExtraConta: it.recursoExtraConta,
         categoriaNome: it.categoria.nome,
         nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+        itemOriginalNome: it.itemSubstituidoNome,
+        substituicaoJustificativa: it.substituicaoJustificativa,
         quantidade: it.quantidade != null ? Number(it.quantidade) : null,
         valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
         valorTotal: Number(it.valorTotal),

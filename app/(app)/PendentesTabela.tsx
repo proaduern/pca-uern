@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { aprovarSelecionadosAction } from "@/lib/actions/admin";
 import { adminAtualizarProcessoSeiDfdAction } from "@/lib/actions/dfd";
 import { brl } from "@/lib/formato";
@@ -23,13 +23,29 @@ interface PendenteResumo {
   enviadoParaAprovacaoEm: Date | null;
 }
 
+type OrdenacaoPendentes =
+  | "ENVIO_ASC"
+  | "ENVIO_DESC"
+  | "DFD_ASC"
+  | "DFD_DESC"
+  | "UNIDADE_ASC"
+  | "UNIDADE_DESC"
+  | "SETOR_ASC"
+  | "SETOR_DESC"
+  | "ITENS_DESC"
+  | "ITENS_ASC"
+  | "VALOR_DESC"
+  | "VALOR_ASC";
+
 export default function PendentesTabela({ pendentes }: { pendentes: PendenteResumo[] }) {
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState("");
+  const [filtroUnidade, setFiltroUnidade] = useState("");
+  const [filtroSetor, setFiltroSetor] = useState("");
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoPendentes>("ENVIO_ASC");
   const [isPending, startTransition] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
 
-  // Estado para Edição Rápida de Processo SEI / DFD SEI
   const [editandoSei, setEditandoSei] = useState<{
     id: string;
     processoSeiOrigem: string;
@@ -39,17 +55,100 @@ export default function PendentesTabela({ pendentes }: { pendentes: PendenteResu
   const [salvandoSei, setSalvandoSei] = useState(false);
   const [erroSei, setErroSei] = useState<string | null>(null);
 
-  const filtrados = pendentes.filter((p) => {
-    if (!busca.trim()) return true;
-    const q = busca.toLowerCase();
-    return (
-      p.descricaoSumaria.toLowerCase().includes(q) ||
-      p.unidadeNome.toLowerCase().includes(q) ||
-      (p.setorTecnicoNome ?? "").toLowerCase().includes(q) ||
-      (p.processoSeiOrigem ?? "").toLowerCase().includes(q) ||
-      (p.idSeiDfdOrigem ?? "").toLowerCase().includes(q)
-    );
-  });
+  const unidadesOpcoes = useMemo(
+    () =>
+      [...new Set(pendentes.map((p) => p.unidadeNome))].sort((a, b) =>
+        a.localeCompare(b, "pt-BR"),
+      ),
+    [pendentes],
+  );
+
+  const setoresOpcoes = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of pendentes) {
+      if (p.setoresDetalhados && p.setoresDetalhados.length > 0) {
+        for (const sd of p.setoresDetalhados) s.add(sd.nome);
+      } else if (p.setorTecnicoNome && p.setorTecnicoNome !== "—") {
+        s.add(p.setorTecnicoNome);
+      }
+    }
+    return [...s].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [pendentes]);
+
+  const filtrados = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    const lista = pendentes.filter((p) => {
+      if (filtroUnidade && p.unidadeNome !== filtroUnidade) return false;
+      if (filtroSetor) {
+        const temSetor =
+          p.setorTecnicoNome === filtroSetor ||
+          (p.setoresDetalhados ?? []).some((s) => s.nome === filtroSetor);
+        if (!temSetor) return false;
+      }
+      if (q) {
+        const numFmt =
+          p.numero && p.ano ? `${String(p.numero).padStart(4, "0")}/${p.ano}` : "";
+        const bate =
+          p.descricaoSumaria.toLowerCase().includes(q) ||
+          p.unidadeNome.toLowerCase().includes(q) ||
+          (p.setorTecnicoNome ?? "").toLowerCase().includes(q) ||
+          (p.processoSeiOrigem ?? "").toLowerCase().includes(q) ||
+          (p.idSeiDfdOrigem ?? "").toLowerCase().includes(q) ||
+          p.prioridadeFrase.toLowerCase().includes(q) ||
+          numFmt.includes(q);
+        if (!bate) return false;
+      }
+      return true;
+    });
+
+    return [...lista].sort((a, b) => {
+      switch (ordenacao) {
+        case "ENVIO_DESC": {
+          const tA = a.enviadoParaAprovacaoEm ? new Date(a.enviadoParaAprovacaoEm).getTime() : 0;
+          const tB = b.enviadoParaAprovacaoEm ? new Date(b.enviadoParaAprovacaoEm).getTime() : 0;
+          return tB - tA;
+        }
+        case "DFD_ASC":
+          return a.descricaoSumaria.localeCompare(b.descricaoSumaria, "pt-BR");
+        case "DFD_DESC":
+          return b.descricaoSumaria.localeCompare(a.descricaoSumaria, "pt-BR");
+        case "UNIDADE_ASC":
+          return (
+            a.unidadeNome.localeCompare(b.unidadeNome, "pt-BR") ||
+            a.descricaoSumaria.localeCompare(b.descricaoSumaria, "pt-BR")
+          );
+        case "UNIDADE_DESC":
+          return b.unidadeNome.localeCompare(a.unidadeNome, "pt-BR");
+        case "SETOR_ASC":
+          return (a.setorTecnicoNome ?? "").localeCompare(b.setorTecnicoNome ?? "", "pt-BR");
+        case "SETOR_DESC":
+          return (b.setorTecnicoNome ?? "").localeCompare(a.setorTecnicoNome ?? "", "pt-BR");
+        case "ITENS_DESC":
+          return b.totalItens - a.totalItens;
+        case "ITENS_ASC":
+          return a.totalItens - b.totalItens;
+        case "VALOR_DESC":
+          return b.totalValor - a.totalValor;
+        case "VALOR_ASC":
+          return a.totalValor - b.totalValor;
+        case "ENVIO_ASC":
+        default: {
+          const tA = a.enviadoParaAprovacaoEm ? new Date(a.enviadoParaAprovacaoEm).getTime() : 0;
+          const tB = b.enviadoParaAprovacaoEm ? new Date(b.enviadoParaAprovacaoEm).getTime() : 0;
+          return tA - tB;
+        }
+      }
+    });
+  }, [pendentes, busca, filtroUnidade, filtroSetor, ordenacao]);
+
+  const somaFiltrados = useMemo(
+    () => filtrados.reduce((acc, p) => acc + p.totalValor, 0),
+    [filtrados],
+  );
+
+  function alternarColuna(asc: OrdenacaoPendentes, desc: OrdenacaoPendentes) {
+    setOrdenacao((atual) => (atual === asc ? desc : asc));
+  }
 
   function alternar(id: string, marcado: boolean) {
     setSelecionados((atual) => {
@@ -84,24 +183,112 @@ export default function PendentesTabela({ pendentes }: { pendentes: PendenteResu
   return (
     <div className="space-y-3">
       {pendentes.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              disabled={isPending}
-              onClick={aprovarLote}
-              className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-60"
-            >
-              Aprovar Selecionados em Lote ({selecionados.size})
-            </button>
-            {erro && <span className="text-sm text-red-600">{erro}</span>}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Pesquisar DFD pendente
+              </label>
+              <input
+                type="search"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar por nº DFD, descrição, unidade, setor técnico ou processo SEI..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Unidade Demandante
+              </label>
+              <select
+                value={filtroUnidade}
+                onChange={(e) => setFiltroUnidade(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Todas as unidades ({unidadesOpcoes.length})</option>
+                {unidadesOpcoes.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Setor Técnico
+              </label>
+              <select
+                value={filtroSetor}
+                onChange={(e) => setFiltroSetor(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Todos os setores ({setoresOpcoes.length})</option>
+                {setoresOpcoes.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Ordenar por
+              </label>
+              <select
+                value={ordenacao}
+                onChange={(e) => setOrdenacao(e.target.value as OrdenacaoPendentes)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="ENVIO_ASC">Data de envio (Mais antigos)</option>
+                <option value="ENVIO_DESC">Data de envio (Mais recentes)</option>
+                <option value="UNIDADE_ASC">Unidade Demandante (A → Z)</option>
+                <option value="UNIDADE_DESC">Unidade Demandante (Z → A)</option>
+                <option value="DFD_ASC">Descrição do DFD (A → Z)</option>
+                <option value="DFD_DESC">Descrição do DFD (Z → A)</option>
+                <option value="SETOR_ASC">Setor Técnico (A → Z)</option>
+                <option value="SETOR_DESC">Setor Técnico (Z → A)</option>
+                <option value="VALOR_DESC">Valor Total (Maior → Menor)</option>
+                <option value="VALOR_ASC">Valor Total (Menor → Maior)</option>
+                <option value="ITENS_DESC">Qtd. de Itens (Maior → Menor)</option>
+                <option value="ITENS_ASC">Qtd. de Itens (Menor → Maior)</option>
+              </select>
+            </div>
           </div>
-          <input
-            type="text"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Filtrar por unidade, categoria, setor técnico ou processo SEI..."
-            className="w-full max-w-sm rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                disabled={isPending}
+                onClick={aprovarLote}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-60"
+              >
+                Aprovar Selecionados em Lote ({selecionados.size})
+              </button>
+              {erro && <span className="text-xs text-red-600">{erro}</span>}
+            </div>
+            <div className="text-xs text-slate-500">
+              Exibindo <strong>{filtrados.length}</strong> de <strong>{pendentes.length}</strong>{" "}
+              pendentes • Total filtrado:{" "}
+              <strong className="text-slate-900">{brl(somaFiltrados)}</strong>
+              {(busca || filtroUnidade || filtroSetor) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBusca("");
+                    setFiltroUnidade("");
+                    setFiltroSetor("");
+                  }}
+                  className="ml-2 text-[#003366] underline"
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
       <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
@@ -115,12 +302,37 @@ export default function PendentesTabela({ pendentes }: { pendentes: PendenteResu
                   onChange={(e) => alternarTodos(e.target.checked)}
                 />
               </th>
-              <th className="px-3 py-2 font-medium">DFD / Categoria e Setores</th>
-              <th className="px-3 py-2 font-medium">Unidade Demandante</th>
-              <th className="px-3 py-2 font-medium">Setor Técnico</th>
+              <th
+                onClick={() => alternarColuna("DFD_ASC", "DFD_DESC")}
+                className="cursor-pointer px-3 py-2 font-medium hover:text-slate-900"
+              >
+                DFD / Categoria e Setores ↕
+              </th>
+              <th
+                onClick={() => alternarColuna("UNIDADE_ASC", "UNIDADE_DESC")}
+                className="cursor-pointer px-3 py-2 font-medium hover:text-slate-900"
+              >
+                Unidade Demandante ↕
+              </th>
+              <th
+                onClick={() => alternarColuna("SETOR_ASC", "SETOR_DESC")}
+                className="cursor-pointer px-3 py-2 font-medium hover:text-slate-900"
+              >
+                Setor Técnico ↕
+              </th>
               <th className="px-3 py-2 font-medium">Processo SEI / DFD SEI</th>
-              <th className="px-3 py-2 font-medium">Itens</th>
-              <th className="px-3 py-2 font-medium">Valor Total</th>
+              <th
+                onClick={() => alternarColuna("ITENS_DESC", "ITENS_ASC")}
+                className="cursor-pointer px-3 py-2 font-medium hover:text-slate-900 whitespace-nowrap"
+              >
+                Itens ↕
+              </th>
+              <th
+                onClick={() => alternarColuna("VALOR_DESC", "VALOR_ASC")}
+                className="cursor-pointer px-3 py-2 font-medium hover:text-slate-900 whitespace-nowrap"
+              >
+                Valor Total ↕
+              </th>
               <th className="px-3 py-2 font-medium">Ações</th>
             </tr>
           </thead>
@@ -201,7 +413,7 @@ export default function PendentesTabela({ pendentes }: { pendentes: PendenteResu
             {filtrados.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-6 text-center text-slate-400">
-                  Nenhum DFD aguardando aprovação.
+                  Nenhum DFD aguardando aprovação para os filtros selecionados.
                 </td>
               </tr>
             )}

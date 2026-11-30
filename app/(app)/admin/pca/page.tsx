@@ -4,140 +4,14 @@ import { brl, formatarData } from "@/lib/formato";
 import {
   compilarLinhasPcaAno,
   totaisConsolidado,
-  type LinhaCompiladaPca,
 } from "@/lib/pca-consolidado";
 import { calcularAuditoriaCotaOP } from "@/lib/auditoria-cota-op";
 import FormularioSimples from "../FormularioSimples";
 import ModalAuditoriaCotaOP from "../ModalAuditoriaCotaOP";
 import PcaAcoes from "./PcaAcoes";
 import CodigoPcaInput from "./CodigoPcaInput";
-import CodigoPncpLinhaCompiladaInput from "./CodigoPncpLinhaCompiladaInput";
+import PcaBlocosCompiladosClient from "./PcaBlocosCompiladosClient";
 import { exigirAdminNaPagina } from "@/lib/auth";
-
-function TabelaBlocoCompilado({
-  titulo,
-  subtitulo,
-  linhas,
-  ano,
-  mostrarColunaCategoriaBase = false,
-}: {
-  titulo: string;
-  subtitulo: string;
-  linhas: LinhaCompiladaPca[];
-  ano: number;
-  mostrarColunaCategoriaBase?: boolean;
-}) {
-  if (linhas.length === 0) return null;
-  const totaisBloco = totaisConsolidado(linhas);
-  const comPncp = linhas.filter((l) => !!l.codigoPncp?.trim()).length;
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wide text-[#003366]">
-            {titulo} ({linhas.length} {linhas.length === 1 ? "linha" : "linhas"})
-          </h3>
-          <p className="text-[11px] text-slate-500">{subtitulo}</p>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700">
-            Subtotal: <strong>{brl(totaisBloco.total)}</strong>
-          </span>
-          <span
-            className={`rounded-full px-2.5 py-0.5 font-semibold ${
-              comPncp === linhas.length
-                ? "bg-emerald-100 text-emerald-800"
-                : "bg-amber-100 text-amber-800"
-            }`}
-          >
-            {comPncp}/{linhas.length} com ID PNCP
-          </span>
-        </div>
-      </div>
-
-      <div className="max-h-[36rem] overflow-y-auto overflow-x-auto rounded-xl border border-slate-200">
-        <table className="w-full text-xs">
-          <thead className="sticky top-0 z-10 bg-slate-100 text-left text-slate-600 shadow-xs">
-            <tr>
-              <th className="px-2.5 py-2 font-medium">#</th>
-              <th className="px-2.5 py-2 font-medium">Classificação / Rubrica</th>
-              <th className="px-2.5 py-2 font-medium">Modalidade</th>
-              {mostrarColunaCategoriaBase && (
-                <th className="px-2.5 py-2 font-medium">Categoria</th>
-              )}
-              <th className="px-2.5 py-2 font-medium">
-                {mostrarColunaCategoriaBase
-                  ? "Objeto / Demanda Compilada (1 Linha por DFD)"
-                  : "Categoria / Grupo Compilado"}
-              </th>
-              <th className="px-2.5 py-2 font-medium">Origem / Setor</th>
-              <th className="px-2.5 py-2 text-right font-medium">Convênios</th>
-              <th className="px-2.5 py-2 text-right font-medium">Outras Fontes</th>
-              <th className="px-2.5 py-2 text-right font-medium">Fonte 500</th>
-              <th className="px-2.5 py-2 text-right font-medium">TOTAL</th>
-              <th className="px-2.5 py-2 font-medium">ID do PNCP ({ano})</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {linhas.map((l, idx) => (
-              <tr
-                key={l.chave}
-                className={!l.codigoPncp?.trim() ? "bg-amber-50/40" : "hover:bg-slate-50"}
-              >
-                <td className="px-2.5 py-2 text-slate-400">{idx + 1}</td>
-                <td className="px-2.5 py-2 text-[11px] text-slate-600 max-w-[14rem]">
-                  {l.classificacaoRubrica}
-                </td>
-                <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">
-                  {l.modalidade}
-                </td>
-                {mostrarColunaCategoriaBase && (
-                  <td className="px-2.5 py-2 text-slate-700 font-medium">
-                    {l.categoriaBaseNome}
-                  </td>
-                )}
-                <td className="px-2.5 py-2 font-semibold text-slate-900 max-w-[24rem]">
-                  {l.objetoOuGrupoNome}
-                </td>
-                <td className="px-2.5 py-2 text-[11px] text-slate-600">
-                  <div>
-                    {l.qtdDfds} {l.qtdDfds === 1 ? "DFD" : "DFDs"} ({l.qtdItens}{" "}
-                    {l.qtdItens === 1 ? "item" : "itens"})
-                  </div>
-                  <div className="text-slate-400">
-                    {mostrarColunaCategoriaBase ? l.unidadeResumo : l.setorTecnicoNome}
-                  </div>
-                </td>
-                <td className="px-2.5 py-2 text-right text-slate-600 whitespace-nowrap">
-                  {brl(l.convenio)}
-                </td>
-                <td className="px-2.5 py-2 text-right text-slate-600 whitespace-nowrap">
-                  {brl(l.recursosExtra)}
-                </td>
-                <td className="px-2.5 py-2 text-right text-slate-700 whitespace-nowrap">
-                  {brl(l.fonte500)}
-                </td>
-                <td className="px-2.5 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                  {brl(l.total)}
-                </td>
-                <td className="px-2.5 py-2">
-                  <CodigoPncpLinhaCompiladaInput
-                    itensDfdIds={l.itensDfdIds}
-                    categoriaIdPrincipal={l.categoriaIdPrincipal}
-                    ehAgrupadoPorCategoria={l.ehAgrupadoPorCategoria}
-                    valorInicial={l.codigoPncp ?? ""}
-                    ano={ano}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
 
 export default async function PcaPage() {
   await exigirAdminNaPagina();
@@ -463,31 +337,11 @@ export default async function PcaPage() {
               }}
             />
 
-            {/* BLOCO I: Aquisições de Bens e Materiais (Agrupados por Categoria) */}
-            <TabelaBlocoCompilado
-              titulo="Bloco I — Aquisições de Bens e Materiais (Agrupados por Categoria)"
-              subtitulo="Todas as compras de bens e materiais dos DFDs são somadas em uma única linha por categoria."
-              linhas={bloco1Materiais}
+            <PcaBlocosCompiladosClient
               ano={pca.ano}
-              mostrarColunaCategoriaBase={false}
-            />
-
-            {/* BLOCO II: Serviços Agrupados para fins de PCA */}
-            <TabelaBlocoCompilado
-              titulo="Bloco II — Serviços Agrupados para Fins de PCA"
-              subtitulo="Serviços agrupados em uma linha única (Serviços Gráficos, Serigráficos, Coffee Break, Tendas, Veste Talar, Cerimoniais, Locação de Palco/Estrutura de Eventos, Diagramação de E-book FACEM/Natal, Passagens Aéreas + Emissão de Bilhetes, Hospedagens + Agenciamento e Manutenção Predial)."
-              linhas={bloco2ServicosAgrupados}
-              ano={pca.ano}
-              mostrarColunaCategoriaBase={false}
-            />
-
-            {/* BLOCO III: Serviços por Objeto e Obras Separados por Demanda / DFD */}
-            <TabelaBlocoCompilado
-              titulo="Bloco III — Serviços por Objeto e Obras (Separados por Demanda / DFD)"
-              subtitulo="Cada DFD aprovado representa uma linha própria no PCA Consolidado (Obras e Reformas, Engenharia/Arquitetura, Serviços de TI, Locação de Imóvel, Mobília Planejada, Taxas/Associações, Concessões não Onerosas, Softwares, TV/Rádio, Eventos específicos, Estande GO!RN, Impressão/OMP/Periódicos e demais serviços por objeto)."
-              linhas={bloco3PorDemanda}
-              ano={pca.ano}
-              mostrarColunaCategoriaBase={true}
+              bloco1Materiais={bloco1Materiais}
+              bloco2ServicosAgrupados={bloco2ServicosAgrupados}
+              bloco3PorDemanda={bloco3PorDemanda}
             />
 
             {consolidacoes.some((c) => c.pcaAno === pca.ano) && (

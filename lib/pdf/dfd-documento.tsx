@@ -194,6 +194,9 @@ function renderItemTable(itens: ItemParaPdf[], startIdx = 1) {
           <Text style={[styles.tdCell, { width: "38%" }]}>
             {it.categoriaNome ? `${it.categoriaNome} — ` : ""}
             {it.nome}
+            {it.itemOriginalNome
+              ? `\n[Originalmente demandado como: "${it.itemOriginalNome}"]`
+              : ""}
           </Text>
           <Text style={[styles.tdCell, { width: "8%" }, styles.textCenter]}>UN</Text>
           <Text style={[styles.tdCell, { width: "18%" }, styles.textRight]}>

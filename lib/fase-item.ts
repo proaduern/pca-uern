@@ -238,6 +238,7 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
     where: { id: itemId },
     include: {
       dfd: true,
+      substituicaoPor: { select: { nome: true } },
       consolidacaoTecnica: {
         include: { statusLicitacao: { orderBy: { createdAt: "asc" } }, estudoTecnicoPreliminar: true },
       },
@@ -249,6 +250,40 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
 
   const eventos: EventoTimeline[] = [];
   eventos.push({ data: item.dfd.createdAt.toISOString(), titulo: "DFD Criado pela Unidade", desc: item.dfd.descricaoSumaria });
+  if (item.dfd.enviadoParaAprovacaoEm) {
+    eventos.push({
+      data: item.dfd.enviadoParaAprovacaoEm.toISOString(),
+      titulo: "DFD Enviado para Análise e Aprovação da PROAD",
+      desc: "",
+    });
+  }
+  if (item.itemSubstituidoNome) {
+    const dataSub = (item.substituicaoEm ?? item.dfd.updatedAt ?? item.dfd.createdAt).toISOString();
+    const autorSub = item.substituicaoPor?.nome
+      ? `Setor Técnico (${item.substituicaoPor.nome})`
+      : "PROAD (Padronização / Mesclagem do Catálogo)";
+    const itemAtualNome = item.itemCatalogoNome ?? item.itemNomeLivre ?? "(item atual)";
+    const tipoMudou =
+      item.itemSubstituidoTipoBem && item.tipoBem && item.itemSubstituidoTipoBem !== item.tipoBem
+        ? ` | Classificação ajustada: ${item.itemSubstituidoTipoBem === "CONSUMO" ? "Consumo" : "Permanente"} → ${item.tipoBem === "CONSUMO" ? "Consumo" : "Permanente"}`
+        : "";
+    const valorMudou =
+      item.itemSubstituidoValorUnit != null &&
+      item.valorUnit != null &&
+      Math.abs(Number(item.itemSubstituidoValorUnit) - Number(item.valorUnit)) > 0.005
+        ? ` | Valor unit. original: ${brl(item.itemSubstituidoValorUnit)} → ${brl(item.valorUnit)}`
+        : "";
+    const motivoStr = item.substituicaoJustificativa
+      ? ` | Motivo: ${item.substituicaoJustificativa}`
+      : "";
+    eventos.push({
+      data: dataSub,
+      titulo: item.substituicaoPor?.nome
+        ? `Item Substituído pelo ${autorSub}`
+        : "Item Mesclado / Padronizado no Catálogo pela PROAD",
+      desc: `Originalmente demandado como: "${item.itemSubstituidoNome}" → Vinculado ao item do catálogo: "${itemAtualNome}"${tipoMudou}${valorMudou}${motivoStr}`,
+    });
+  }
   if (item.dfd.aprovadoEm) {
     eventos.push({ data: item.dfd.aprovadoEm.toISOString(), titulo: "DFD Aprovado pela PROAD", desc: "" });
   }

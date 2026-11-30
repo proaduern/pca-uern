@@ -9,13 +9,10 @@ async function main() {
     console.warn("[Deploy Migrations] Aviso no syncSchema:", e);
   }
 
-  // NOTA: As migrações de transposição inicial (transporPca2027Oficial, aplicarTitulosDfdsESeparacao, etc.)
-  // foram desativadas permanentemente para NUNCA sobrescrever alterações manuais do usuário nos títulos e itens dos DFDs.
-  try {
-    await sanearCatalogoDefinitivo();
-  } catch (e) {
-    console.error("[Deploy Migrations] Erro no sanearCatalogoDefinitivo:", e);
-  }
+  // NOTA: As migrações de transposição inicial e saneamento automático em lote do catálogo
+  // foram desativadas permanentemente no build para NUNCA sobrescrever alterações manuais
+  // feitas pelo administrador em categorias, itens do catálogo ou DFDs.
+  console.log("[Deploy Migrations] Migrações automáticas de dados desativadas para preservar ajustes manuais.");
 
   try {
     const { PrismaClient } = await import("@prisma/client");

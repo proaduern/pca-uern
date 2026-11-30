@@ -1296,9 +1296,129 @@ export async function criarItemCatalogoAction(
   return {};
 }
 
-/** Só vale daqui pra frente: ItemDfd guarda seu próprio nome/valor/tipoBem
- * já no momento em que o demandante escolhe o item, então editar o catálogo
- * depois não altera nada já lançado. */
+async function executarMesclagemItensCatalogoInterno(
+  origemId: string,
+  destinoId: string,
+  opcoes?: { atualizarValoresDfd?: boolean; justificativa?: string },
+): Promise<ResultadoAcao> {
+  if (!origemId || !destinoId || origemId === destinoId) {
+    return { erro: "Selecione um item de destino diferente do item de origem." };
+  }
+
+  const [origem, destino] = await Promise.all([
+    prisma.itemCatalogo.findUnique({ where: { id: origemId }, include: { categoria: true } }),
+    prisma.itemCatalogo.findUnique({ where: { id: destinoId }, include: { categoria: true } }),
+  ]);
+
+  if (!origem || !destino) {
+    return { erro: "Item de origem ou de destino não encontrado no catálogo." };
+  }
+
+  const itensDfdAfetados = await prisma.itemDfd.findMany({
+    where: {
+      categoriaId: origem.categoriaId,
+      OR: [{ itemCatalogoNome: origem.item }, { itemNomeLivre: origem.item }],
+    },
+  });
+
+  const itensTecAfetados = await prisma.itemTecnico.findMany({
+    where: {
+      categoriaId: origem.categoriaId,
+      item: origem.item,
+    },
+  });
+
+  const motivoPadrao = `Padronização/mesclagem de catálogo pela PROAD: item original "${origem.item}" unificado ao item padronizado "${destino.item}".`;
+  const observacaoExtra = opcoes?.justificativa?.trim();
+  const motivoFinal = observacaoExtra ? `${motivoPadrao} Motivo/Obs.: ${observacaoExtra}` : motivoPadrao;
+  const agora = new Date();
+
+  await prisma.$transaction(async (tx) => {
+    for (const idfd of itensDfdAfetados) {
+      const nomeOriginal =
+        idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? origem.item;
+      const valorUnitOriginal = idfd.itemSubstituidoValorUnit ?? idfd.valorUnit ?? origem.valor;
+      const tipoBemOriginal = idfd.itemSubstituidoTipoBem ?? idfd.tipoBem ?? origem.tipoBem;
+
+      const novoValorUnit = opcoes?.atualizarValoresDfd ? destino.valor : idfd.valorUnit;
+      const novoValorTotal =
+        opcoes?.atualizarValoresDfd && idfd.quantidade != null
+          ? Number(destino.valor) * Number(idfd.quantidade)
+          : idfd.valorTotal;
+
+      await tx.itemDfd.update({
+        where: { id: idfd.id },
+        data: {
+          categoriaId: destino.categoriaId,
+          itemCatalogoNome: destino.item,
+          ...(idfd.itemNomeLivre === origem.item ? { itemNomeLivre: null } : {}),
+          tipoBem: destino.tipoBem,
+          valorUnit: novoValorUnit,
+          valorTotal: novoValorTotal,
+          itemSubstituidoNome: nomeOriginal,
+          itemSubstituidoValorUnit: valorUnitOriginal,
+          itemSubstituidoTipoBem: tipoBemOriginal,
+          substituicaoJustificativa: motivoFinal,
+          substituicaoEm: agora,
+        },
+      });
+    }
+
+    for (const itec of itensTecAfetados) {
+      await tx.itemTecnico.update({
+        where: { id: itec.id },
+        data: {
+          categoriaId: destino.categoriaId,
+          item: destino.item,
+          tipoBem: destino.tipoBem,
+          itemSubstituidoNome: itec.itemSubstituidoNome ?? itec.item,
+          itemSubstituidoValorUnit: itec.itemSubstituidoValorUnit ?? itec.valorUnit,
+          itemSubstituidoTipoBem: itec.itemSubstituidoTipoBem ?? itec.tipoBem,
+          substituicaoJustificativa: motivoFinal,
+          substituicaoEm: agora,
+        },
+      });
+    }
+
+    await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
+      where: { itemCatalogoId: origem.id },
+      data: { itemCatalogoId: destino.id, categoriaId: destino.categoriaId },
+    });
+
+    if (origem.liberadoCotaGeralParaOP && !destino.liberadoCotaGeralParaOP) {
+      await tx.itemCatalogo.update({
+        where: { id: destino.id },
+        data: { liberadoCotaGeralParaOP: true },
+      });
+    }
+
+    await tx.itemCatalogo.delete({ where: { id: origem.id } });
+  });
+
+  revalidatePath("/admin/catalogo");
+  revalidatePath("/admin/pca");
+  revalidatePath("/admin/consolidacao");
+  for (const idfd of itensDfdAfetados) {
+    revalidatePath(`/dfd/${idfd.dfdId}`);
+  }
+  return {};
+}
+
+export async function mesclarItemCatalogoAction(
+  origemId: string,
+  formData: FormData,
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  const destinoId = String(formData.get("destinoId") ?? "").trim();
+  const atualizarValoresDfd = formData.get("atualizarValoresDfd") === "on";
+  const justificativa = String(formData.get("justificativa") ?? "").trim();
+
+  return executarMesclagemItensCatalogoInterno(origemId, destinoId, {
+    atualizarValoresDfd,
+    justificativa,
+  });
+}
+
 export async function atualizarItemCatalogoAction(
   itemId: string,
   formData: FormData,
@@ -1317,20 +1437,91 @@ export async function atualizarItemCatalogoAction(
     };
   }
 
-  try {
-    await prisma.itemCatalogo.update({
+  const atual = await prisma.itemCatalogo.findUnique({ where: { id: itemId } });
+  if (!atual) return { erro: "Item não encontrado no catálogo." };
+
+  const colisao = await prisma.itemCatalogo.findFirst({
+    where: {
+      categoriaId,
+      item,
+      id: { not: itemId },
+    },
+  });
+
+  if (colisao) {
+    return executarMesclagemItensCatalogoInterno(itemId, colisao.id, {
+      atualizarValoresDfd: false,
+      justificativa: "Renomeação no catálogo para item já existente (mesclagem automática).",
+    });
+  }
+
+  const mudouNome = atual.item !== item;
+  const mudouTipo = atual.tipoBem !== tipoBem;
+  const mudouCategoria = atual.categoriaId !== categoriaId;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.itemCatalogo.update({
       where: { id: itemId },
       data: { categoriaId, item, valor, tipoBem },
     });
-  } catch (erro) {
-    if (
-      erro instanceof Prisma.PrismaClientKnownRequestError &&
-      erro.code === "P2002"
-    ) {
-      return { erro: "Já existe um item com este nome nesta categoria." };
+
+    if (mudouNome || mudouTipo || mudouCategoria) {
+      const dfdItens = await tx.itemDfd.findMany({
+        where: {
+          categoriaId: atual.categoriaId,
+          OR: [{ itemCatalogoNome: atual.item }, { itemNomeLivre: atual.item }],
+        },
+      });
+
+      const agora = new Date();
+      for (const idfd of dfdItens) {
+        await tx.itemDfd.update({
+          where: { id: idfd.id },
+          data: {
+            categoriaId,
+            itemCatalogoNome: item,
+            ...(idfd.itemNomeLivre === atual.item ? { itemNomeLivre: null } : {}),
+            tipoBem,
+            ...(mudouNome
+              ? {
+                  itemSubstituidoNome:
+                    idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? atual.item,
+                  itemSubstituidoValorUnit: idfd.itemSubstituidoValorUnit ?? idfd.valorUnit,
+                  itemSubstituidoTipoBem: idfd.itemSubstituidoTipoBem ?? idfd.tipoBem,
+                  substituicaoJustificativa:
+                    idfd.substituicaoJustificativa ??
+                    `Padronização de nomenclatura/classificação no catálogo pela PROAD: "${atual.item}" → "${item}".`,
+                  substituicaoEm: agora,
+                }
+              : {}),
+          },
+        });
+      }
     }
-    throw erro;
-  }
+  });
+
+  revalidatePath("/admin/catalogo");
+  return {};
+}
+
+export async function converterTipoBemCategoriaCatalogoAction(
+  categoriaId: string,
+  novoTipoBem: "CONSUMO" | "PERMANENTE",
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  if (!categoriaId) return { erro: "Selecione uma categoria." };
+
+  await prisma.$transaction([
+    prisma.itemCatalogo.updateMany({
+      where: { categoriaId },
+      data: { tipoBem: novoTipoBem },
+    }),
+    prisma.itemDfd.updateMany({
+      where: { categoriaId },
+      data: { tipoBem: novoTipoBem },
+    }),
+  ]);
+
   revalidatePath("/admin/catalogo");
   return {};
 }
@@ -1339,7 +1530,29 @@ export async function excluirItemCatalogoAction(
   itemId: string,
 ): Promise<ResultadoAcao> {
   await exigirAdmin();
-  await prisma.itemCatalogo.delete({ where: { id: itemId } });
+  const itemCat = await prisma.itemCatalogo.findUnique({ where: { id: itemId } });
+  if (!itemCat) return {};
+
+  const emUsoDfd = await prisma.itemDfd.count({
+    where: {
+      categoriaId: itemCat.categoriaId,
+      OR: [{ itemCatalogoNome: itemCat.item }, { itemNomeLivre: itemCat.item }],
+    },
+  });
+
+  if (emUsoDfd > 0) {
+    return {
+      erro: `Este item está lançado em ${emUsoDfd} item(ns) de DFD. Utilize o botão "Mesclar" para transferir os lançamentos para outro item do catálogo antes de excluí-lo.`,
+    };
+  }
+
+  await prisma.$transaction([
+    prisma.solicitacaoAutorizacaoCotaGeral.updateMany({
+      where: { itemCatalogoId: itemId },
+      data: { itemCatalogoId: null },
+    }),
+    prisma.itemCatalogo.delete({ where: { id: itemId } }),
+  ]);
   revalidatePath("/admin/catalogo");
   return {};
 }

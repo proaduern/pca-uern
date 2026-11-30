@@ -18,6 +18,8 @@ export interface ItemParaPdf {
   recursoExtraConta: string | null;
   categoriaNome: string;
   nome: string;
+  itemOriginalNome?: string | null;
+  substituicaoJustificativa?: string | null;
   quantidade: number | null;
   valorUnit: number | null;
   valorTotal: number;
