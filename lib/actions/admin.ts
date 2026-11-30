@@ -1333,28 +1333,52 @@ async function executarMesclagemItensCatalogoInterno(
   const motivoFinal = observacaoExtra ? `${motivoPadrao} Motivo/Obs.: ${observacaoExtra}` : motivoPadrao;
   const agora = new Date();
 
-  await prisma.$transaction(async (tx) => {
-    for (const idfd of itensDfdAfetados) {
-      const nomeOriginal =
-        idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? origem.item;
-      const valorUnitOriginal = idfd.itemSubstituidoValorUnit ?? idfd.valorUnit ?? origem.valor;
-      const tipoBemOriginal = idfd.itemSubstituidoTipoBem ?? idfd.tipoBem ?? origem.tipoBem;
+  // Agrupa os registros de ItemDfd por payload idêntico para executar poucos
+  // updateMany em lote dentro da transação (evitando timeout P2028 quando um
+  // item do catálogo está lançado em dezenas/centenas de DFDs).
+  const gruposDfd = new Map<
+    string,
+    {
+      ids: string[];
+      data: Prisma.ItemDfdUncheckedUpdateManyInput;
+    }
+  >();
 
-      const novoValorUnit = opcoes?.atualizarValoresDfd ? destino.valor : idfd.valorUnit;
-      const novoValorTotal =
-        opcoes?.atualizarValoresDfd && idfd.quantidade != null
-          ? Number(destino.valor) * Number(idfd.quantidade)
-          : idfd.valorTotal;
+  for (const idfd of itensDfdAfetados) {
+    const nomeOriginal =
+      idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? origem.item;
+    const valorUnitOriginal = idfd.itemSubstituidoValorUnit ?? idfd.valorUnit ?? origem.valor;
+    const tipoBemOriginal = idfd.itemSubstituidoTipoBem ?? idfd.tipoBem ?? origem.tipoBem;
+    const limparNomeLivre = idfd.itemNomeLivre === origem.item;
 
-      await tx.itemDfd.update({
-        where: { id: idfd.id },
+    const novoValorUnit = opcoes?.atualizarValoresDfd ? destino.valor : undefined;
+    const novoValorTotal =
+      opcoes?.atualizarValoresDfd && idfd.quantidade != null
+        ? Number(destino.valor) * Number(idfd.quantidade)
+        : undefined;
+
+    const chave = [
+      nomeOriginal,
+      valorUnitOriginal != null ? String(valorUnitOriginal) : "",
+      tipoBemOriginal ?? "",
+      limparNomeLivre ? "1" : "0",
+      novoValorUnit != null ? String(novoValorUnit) : "",
+      novoValorTotal != null ? String(novoValorTotal) : "",
+    ].join("|");
+
+    const existente = gruposDfd.get(chave);
+    if (existente) {
+      existente.ids.push(idfd.id);
+    } else {
+      gruposDfd.set(chave, {
+        ids: [idfd.id],
         data: {
           categoriaId: destino.categoriaId,
           itemCatalogoNome: destino.item,
-          ...(idfd.itemNomeLivre === origem.item ? { itemNomeLivre: null } : {}),
+          ...(limparNomeLivre ? { itemNomeLivre: null } : {}),
           tipoBem: destino.tipoBem,
-          valorUnit: novoValorUnit,
-          valorTotal: novoValorTotal,
+          ...(novoValorUnit !== undefined ? { valorUnit: novoValorUnit } : {}),
+          ...(novoValorTotal !== undefined ? { valorTotal: novoValorTotal } : {}),
           itemSubstituidoNome: nomeOriginal,
           itemSubstituidoValorUnit: valorUnitOriginal,
           itemSubstituidoTipoBem: tipoBemOriginal,
@@ -1363,43 +1387,91 @@ async function executarMesclagemItensCatalogoInterno(
         },
       });
     }
+  }
 
-    for (const itec of itensTecAfetados) {
-      await tx.itemTecnico.update({
-        where: { id: itec.id },
+  const gruposTec = new Map<
+    string,
+    {
+      ids: string[];
+      data: Prisma.ItemTecnicoUncheckedUpdateManyInput;
+    }
+  >();
+
+  for (const itec of itensTecAfetados) {
+    const nomeOriginal = itec.itemSubstituidoNome ?? itec.item;
+    const valorUnitOriginal = itec.itemSubstituidoValorUnit ?? itec.valorUnit;
+    const tipoBemOriginal = itec.itemSubstituidoTipoBem ?? itec.tipoBem;
+    const chave = [
+      nomeOriginal,
+      valorUnitOriginal != null ? String(valorUnitOriginal) : "",
+      tipoBemOriginal ?? "",
+    ].join("|");
+
+    const existente = gruposTec.get(chave);
+    if (existente) {
+      existente.ids.push(itec.id);
+    } else {
+      gruposTec.set(chave, {
+        ids: [itec.id],
         data: {
           categoriaId: destino.categoriaId,
           item: destino.item,
           tipoBem: destino.tipoBem,
-          itemSubstituidoNome: itec.itemSubstituidoNome ?? itec.item,
-          itemSubstituidoValorUnit: itec.itemSubstituidoValorUnit ?? itec.valorUnit,
-          itemSubstituidoTipoBem: itec.itemSubstituidoTipoBem ?? itec.tipoBem,
+          itemSubstituidoNome: nomeOriginal,
+          itemSubstituidoValorUnit: valorUnitOriginal,
+          itemSubstituidoTipoBem: tipoBemOriginal,
           substituicaoJustificativa: motivoFinal,
           substituicaoEm: agora,
         },
       });
     }
+  }
 
-    await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
-      where: { itemCatalogoId: origem.id },
-      data: { itemCatalogoId: destino.id, categoriaId: destino.categoriaId },
-    });
+  try {
+    await prisma.$transaction(
+      async (tx) => {
+        for (const grupo of gruposDfd.values()) {
+          await tx.itemDfd.updateMany({
+            where: { id: { in: grupo.ids } },
+            data: grupo.data,
+          });
+        }
 
-    if (origem.liberadoCotaGeralParaOP && !destino.liberadoCotaGeralParaOP) {
-      await tx.itemCatalogo.update({
-        where: { id: destino.id },
-        data: { liberadoCotaGeralParaOP: true },
-      });
-    }
+        for (const grupo of gruposTec.values()) {
+          await tx.itemTecnico.updateMany({
+            where: { id: { in: grupo.ids } },
+            data: grupo.data,
+          });
+        }
 
-    await tx.itemCatalogo.delete({ where: { id: origem.id } });
-  });
+        await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
+          where: { itemCatalogoId: origem.id },
+          data: { itemCatalogoId: destino.id, categoriaId: destino.categoriaId },
+        });
+
+        if (origem.liberadoCotaGeralParaOP && !destino.liberadoCotaGeralParaOP) {
+          await tx.itemCatalogo.update({
+            where: { id: destino.id },
+            data: { liberadoCotaGeralParaOP: true },
+          });
+        }
+
+        await tx.itemCatalogo.delete({ where: { id: origem.id } });
+      },
+      { maxWait: 15000, timeout: 30000 },
+    );
+  } catch (erro) {
+    console.error("[executarMesclagemItensCatalogoInterno]", erro);
+    return {
+      erro: "Não foi possível concluir a mesclagem dos itens no banco de dados. Tente novamente em instantes.",
+    };
+  }
 
   revalidatePath("/admin/catalogo");
   revalidatePath("/admin/pca");
   revalidatePath("/admin/consolidacao");
-  for (const idfd of itensDfdAfetados) {
-    revalidatePath(`/dfd/${idfd.dfdId}`);
+  for (const dfdId of new Set(itensDfdAfetados.map((i) => i.dfdId))) {
+    revalidatePath(`/dfd/${dfdId}`);
   }
   return {};
 }
@@ -1459,48 +1531,106 @@ export async function atualizarItemCatalogoAction(
   const mudouTipo = atual.tipoBem !== tipoBem;
   const mudouCategoria = atual.categoriaId !== categoriaId;
 
-  await prisma.$transaction(async (tx) => {
-    await tx.itemCatalogo.update({
-      where: { id: itemId },
-      data: { categoriaId, item, valor, tipoBem },
-    });
+  const dfdItens =
+    mudouNome || mudouTipo || mudouCategoria
+      ? await prisma.itemDfd.findMany({
+          where: {
+            categoriaId: atual.categoriaId,
+            OR: [{ itemCatalogoNome: atual.item }, { itemNomeLivre: atual.item }],
+          },
+        })
+      : [];
 
-    if (mudouNome || mudouTipo || mudouCategoria) {
-      const dfdItens = await tx.itemDfd.findMany({
-        where: {
-          categoriaId: atual.categoriaId,
-          OR: [{ itemCatalogoNome: atual.item }, { itemNomeLivre: atual.item }],
+  const agora = new Date();
+  const gruposDfd = new Map<
+    string,
+    {
+      ids: string[];
+      data: Prisma.ItemDfdUncheckedUpdateManyInput;
+    }
+  >();
+
+  for (const idfd of dfdItens) {
+    const limparNomeLivre = idfd.itemNomeLivre === atual.item;
+    const nomeOriginal = mudouNome
+      ? idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? atual.item
+      : undefined;
+    const valorUnitOriginal = mudouNome
+      ? idfd.itemSubstituidoValorUnit ?? idfd.valorUnit
+      : undefined;
+    const tipoBemOriginal = mudouNome
+      ? idfd.itemSubstituidoTipoBem ?? idfd.tipoBem
+      : undefined;
+    const justificativaFinal = mudouNome
+      ? idfd.substituicaoJustificativa ??
+        `Padronização de nomenclatura/classificação no catálogo pela PROAD: "${atual.item}" → "${item}".`
+      : undefined;
+
+    const chave = [
+      limparNomeLivre ? "1" : "0",
+      nomeOriginal ?? "",
+      valorUnitOriginal != null ? String(valorUnitOriginal) : "",
+      tipoBemOriginal ?? "",
+      justificativaFinal ?? "",
+    ].join("|");
+
+    const existente = gruposDfd.get(chave);
+    if (existente) {
+      existente.ids.push(idfd.id);
+    } else {
+      gruposDfd.set(chave, {
+        ids: [idfd.id],
+        data: {
+          categoriaId,
+          itemCatalogoNome: item,
+          ...(limparNomeLivre ? { itemNomeLivre: null } : {}),
+          tipoBem,
+          ...(mudouNome
+            ? {
+                itemSubstituidoNome: nomeOriginal,
+                itemSubstituidoValorUnit: valorUnitOriginal,
+                itemSubstituidoTipoBem: tipoBemOriginal,
+                substituicaoJustificativa: justificativaFinal,
+                substituicaoEm: agora,
+              }
+            : {}),
         },
       });
-
-      const agora = new Date();
-      for (const idfd of dfdItens) {
-        await tx.itemDfd.update({
-          where: { id: idfd.id },
-          data: {
-            categoriaId,
-            itemCatalogoNome: item,
-            ...(idfd.itemNomeLivre === atual.item ? { itemNomeLivre: null } : {}),
-            tipoBem,
-            ...(mudouNome
-              ? {
-                  itemSubstituidoNome:
-                    idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? atual.item,
-                  itemSubstituidoValorUnit: idfd.itemSubstituidoValorUnit ?? idfd.valorUnit,
-                  itemSubstituidoTipoBem: idfd.itemSubstituidoTipoBem ?? idfd.tipoBem,
-                  substituicaoJustificativa:
-                    idfd.substituicaoJustificativa ??
-                    `Padronização de nomenclatura/classificação no catálogo pela PROAD: "${atual.item}" → "${item}".`,
-                  substituicaoEm: agora,
-                }
-              : {}),
-          },
-        });
-      }
     }
-  });
+  }
+
+  try {
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.itemCatalogo.update({
+          where: { id: itemId },
+          data: { categoriaId, item, valor, tipoBem },
+        });
+
+        for (const grupo of gruposDfd.values()) {
+          await tx.itemDfd.updateMany({
+            where: { id: { in: grupo.ids } },
+            data: grupo.data,
+          });
+        }
+      },
+      { maxWait: 15000, timeout: 30000 },
+    );
+  } catch (erro) {
+    console.error("[atualizarItemCatalogoAction]", erro);
+    return {
+      erro: "Não foi possível salvar a alteração do item no catálogo. Tente novamente em instantes.",
+    };
+  }
 
   revalidatePath("/admin/catalogo");
+  if (mudouNome || mudouTipo || mudouCategoria) {
+    revalidatePath("/admin/pca");
+    revalidatePath("/admin/consolidacao");
+    for (const dfdId of new Set(dfdItens.map((i) => i.dfdId))) {
+      revalidatePath(`/dfd/${dfdId}`);
+    }
+  }
   return {};
 }
 
