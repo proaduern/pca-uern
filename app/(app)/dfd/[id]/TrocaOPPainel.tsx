@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { brl } from "@/lib/formato";
 import { enviarSolicitacaoTrocaOPAction } from "@/lib/actions/estoque";
+import SeletorCategoriaItemCatalogo, {
+  type CategoriaSeletorOpcao,
+} from "./SeletorCategoriaItemCatalogo";
 
 type StatusTrocaOP =
   | "PENDENTE_PROAD_INICIAL"
@@ -22,6 +25,7 @@ const STATUS_MSG: Partial<Record<StatusTrocaOP, string>> = {
 
 interface ItemCatalogoOpcao {
   id: string;
+  categoriaId: string;
   item: string;
   categoriaNome: string;
   valor: number;
@@ -39,20 +43,15 @@ export default function TrocaOPPainel({
   itemNome: string;
   valorAtual: number;
   trocaOP: { status: StatusTrocaOP; itemBNome: string; motivo: string | null } | null;
-  categorias: { id: string; nome: string }[];
+  categorias: CategoriaSeletorOpcao[];
   itensCatalogo: ItemCatalogoOpcao[];
 }) {
   const [aberto, setAberto] = useState(false);
   const [foraCatalogo, setForaCatalogo] = useState(false);
-  const [categoriaSelecionada, setCategoriaSelecionada] = useState("");
+  const [categoriaId, setCategoriaId] = useState("");
+  const [itemCatalogoId, setItemCatalogoId] = useState("");
   const [isPending, startTransition] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
-
-  const categoriasComCatalogo = useMemo(
-    () => [...new Set(itensCatalogo.map((it) => it.categoriaNome))].sort((a, b) => a.localeCompare(b)),
-    [itensCatalogo],
-  );
-  const itensDaCategoria = itensCatalogo.filter((it) => it.categoriaNome === categoriaSelecionada);
 
   if (trocaOP?.status === "APROVADO") return null;
 
@@ -81,6 +80,10 @@ export default function TrocaOPPainel({
       onSubmit={(e) => {
         e.preventDefault();
         setErro(null);
+        if (!foraCatalogo && !itemCatalogoId) {
+          setErro("Selecione o item desejado no catálogo.");
+          return;
+        }
         const formData = new FormData(e.currentTarget);
         if (foraCatalogo) formData.set("foraCatalogo", "on");
         startTransition(async () => {
@@ -145,34 +148,29 @@ export default function TrocaOPPainel({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Categoria desejada</label>
-            <select
-              value={categoriaSelecionada}
-              onChange={(e) => setCategoriaSelecionada(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs"
-            >
-              <option value="">Selecione…</option>
-              {categoriasComCatalogo.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Item desejado</label>
-            <select name="itemCatalogoId" required className="w-full rounded-xl border border-slate-300 px-2 py-1.5 text-xs">
-              <option value="">Selecione a categoria primeiro…</option>
-              {itensDaCategoria.map((it) => (
-                <option key={it.id} value={it.id}>
-                  {it.item} — {brl(it.valor)}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        <SeletorCategoriaItemCatalogo
+          tipo="MATERIAL"
+          categorias={categorias}
+          itensCatalogo={itensCatalogo}
+          categoriaId={categoriaId}
+          itemCatalogoId={itemCatalogoId}
+          onChangeCategoria={(novaCatId) => {
+            setCategoriaId(novaCatId);
+            setItemCatalogoId("");
+          }}
+          onChangeItem={(novoItemId, catIdCorrespondente) => {
+            setItemCatalogoId(novoItemId);
+            if (novoItemId && catIdCorrespondente) {
+              setCategoriaId(catIdCorrespondente);
+            }
+          }}
+          ocultarCategoriasSemCatalogo
+          compacto
+          rotuloCategoria="Categoria desejada"
+          rotuloItem="Item desejado"
+          nomeCampoCategoria=""
+          nomeCampoItem="itemCatalogoId"
+        />
       )}
 
       <div>

@@ -297,9 +297,16 @@ export default async function DfdDetalhePage({
                             }
                           : null
                       }
-                      categorias={categorias.map((c) => ({ id: c.id, nome: c.nome }))}
+                      categorias={categorias.map((c) => ({
+                        id: c.id,
+                        nome: c.nome,
+                        tipo: c.tipo,
+                        semItem: c.semItem,
+                        modoServico: c.modoServico,
+                      }))}
                       itensCatalogo={itensCatalogo.map((c) => ({
                         id: c.id,
+                        categoriaId: c.categoriaId,
                         item: c.item,
                         categoriaNome: c.categoria.nome,
                         valor: Number(c.valor),

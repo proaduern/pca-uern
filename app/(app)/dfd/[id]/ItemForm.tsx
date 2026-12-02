@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import {
   adicionarItemDfdAction,
   adminAdicionarItemDfdAction,
@@ -8,6 +8,9 @@ import {
 import { brl } from "@/lib/formato";
 import SolicitarItemPainel from "./SolicitarItemPainel";
 import SolicitarAutorizacaoCotaGeralPainel from "./SolicitarAutorizacaoCotaGeralPainel";
+import SeletorCategoriaItemCatalogo, {
+  categoriaUsaCatalogo,
+} from "./SeletorCategoriaItemCatalogo";
 import type { ModoServico, TipoCategoria } from "@prisma/client";
 
 interface CategoriaParaItem {
@@ -58,21 +61,12 @@ export default function ItemForm({
   const [categoriaId, setCategoriaId] = useState("");
   const [itemCatalogoId, setItemCatalogoId] = useState("");
   const [quantidade, setQuantidade] = useState("1");
+  const [resetKey, setResetKey] = useState(0);
 
-  const categoriasDoTipo = useMemo(
-    () => categorias.filter((c) => c.tipo === tipo),
-    [categorias, tipo],
-  );
   const categoriaSelecionada =
     categorias.find((c) => c.id === categoriaId) ?? null;
-  const usaCatalogo =
-    categoriaSelecionada &&
-    ((tipo === "MATERIAL" && !categoriaSelecionada.semItem) ||
-      (tipo === "SERVICO" && categoriaSelecionada.modoServico === "ITENS"));
-  const itensDaCategoria = itensCatalogo.filter(
-    (it) => it.categoriaId === categoriaId,
-  );
-  const itemCatalogoSelecionado = itensDaCategoria.find(
+  const usaCatalogo = categoriaUsaCatalogo(categoriaSelecionada, tipo);
+  const itemCatalogoSelecionado = itensCatalogo.find(
     (it) => it.id === itemCatalogoId,
   );
   const valorEstimado = itemCatalogoSelecionado
@@ -88,6 +82,16 @@ export default function ItemForm({
           setErro(null);
           setFormDataBloqueada(null);
           setSolicitacaoEnviada(false);
+
+          if (!categoriaId) {
+            setErro("Selecione uma categoria ou escolha um item do catálogo.");
+            return;
+          }
+          if (usaCatalogo && !itemCatalogoId) {
+            setErro("Selecione um item do catálogo.");
+            return;
+          }
+
           const formData = new FormData(e.currentTarget);
           startTransition(async () => {
             const action = modoAdmin
@@ -109,6 +113,7 @@ export default function ItemForm({
             setCategoriaId("");
             setItemCatalogoId("");
             setQuantidade("1");
+            setResetKey((k) => k + 1);
           });
         }}
         className="space-y-3 border-t border-slate-100 pt-4"
@@ -233,51 +238,27 @@ export default function ItemForm({
           </div>
         )}
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
-            Categoria
-          </label>
-          <select
-            name="categoriaId"
-            required
-            value={categoriaId}
-            onChange={(e) => {
-              setCategoriaId(e.target.value);
-              setItemCatalogoId("");
-            }}
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="">Selecione a categoria...</option>
-            {categoriasDoTipo.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nome}
-                {c.semItem ? " (sem item — só valor)" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
+        <SeletorCategoriaItemCatalogo
+          tipo={tipo}
+          categorias={categorias}
+          itensCatalogo={itensCatalogo}
+          categoriaId={categoriaId}
+          itemCatalogoId={itemCatalogoId}
+          onChangeCategoria={(novaCatId) => {
+            setCategoriaId(novaCatId);
+            setItemCatalogoId("");
+          }}
+          onChangeItem={(novoItemId, catIdCorrespondente) => {
+            setItemCatalogoId(novoItemId);
+            if (novoItemId && catIdCorrespondente) {
+              setCategoriaId(catIdCorrespondente);
+            }
+          }}
+          resetKey={resetKey}
+        />
 
         {categoriaSelecionada && usaCatalogo && (
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Item
-              </label>
-              <select
-                name="itemCatalogoId"
-                required
-                value={itemCatalogoId}
-                onChange={(e) => setItemCatalogoId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Selecione o item...</option>
-                {itensDaCategoria.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.item} — {brl(it.valor)}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Quantidade
@@ -292,10 +273,13 @@ export default function ItemForm({
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            {valorEstimado != null && (
-              <p className="col-span-2 text-xs text-slate-500">
-                Valor estimado do item: {brl(valorEstimado)}
-              </p>
+            {valorEstimado != null && itemCatalogoSelecionado && (
+              <div className="flex flex-col justify-center rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <span>Valor unitário: {brl(itemCatalogoSelecionado.valor)}</span>
+                <span className="font-semibold text-slate-900">
+                  Valor estimado do item: {brl(valorEstimado)}
+                </span>
+              </div>
             )}
           </div>
         )}

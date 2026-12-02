@@ -3,6 +3,9 @@
 import { useMemo, useState, useTransition } from "react";
 import { brl } from "@/lib/formato";
 import { adminEditarItemDfdAction, editarItemDfdAction } from "@/lib/actions/dfd";
+import SeletorCategoriaItemCatalogo, {
+  categoriaUsaCatalogo,
+} from "./SeletorCategoriaItemCatalogo";
 
 export interface ItemParaEdicao {
   id: string;
@@ -107,28 +110,16 @@ export default function EditarItemModal({
     item.valorTotal != null ? String(item.valorTotal) : "",
   );
   const [correlacao, setCorrelacao] = useState(item.correlacao ?? "");
-
-  const categoriasDoTipo = useMemo(
-    () => categorias.filter((c) => c.tipo === tipo),
-    [categorias, tipo],
-  );
+  const [resetKey, setResetKey] = useState(0);
 
   const categoriaSelecionada =
     categorias.find((c) => c.id === categoriaId) ?? null;
 
-  const usaCatalogo =
-    categoriaSelecionada &&
-    ((tipo === "MATERIAL" && !categoriaSelecionada.semItem) ||
-      (tipo === "SERVICO" && categoriaSelecionada.modoServico === "ITENS"));
-
-  const itensDaCategoria = useMemo(
-    () => itensCatalogo.filter((it) => it.categoriaId === categoriaId),
-    [itensCatalogo, categoriaId],
-  );
+  const usaCatalogo = categoriaUsaCatalogo(categoriaSelecionada, tipo);
 
   const itemCatalogoSelecionado = useMemo(
-    () => itensDaCategoria.find((it) => it.id === itemCatalogoId) ?? null,
-    [itensDaCategoria, itemCatalogoId],
+    () => itensCatalogo.find((it) => it.id === itemCatalogoId) ?? null,
+    [itensCatalogo, itemCatalogoId],
   );
 
   // Valor total calculado para exibição em tempo real
@@ -155,6 +146,7 @@ export default function EditarItemModal({
     setQuantidade(item.quantidade != null ? String(item.quantidade) : "1");
     setValorLivre(item.valorTotal != null ? String(item.valorTotal) : "");
     setCorrelacao(item.correlacao ?? "");
+    setResetKey((k) => k + 1);
     setErro(null);
     setAberto(true);
   };
@@ -167,6 +159,16 @@ export default function EditarItemModal({
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErro(null);
+
+    if (!categoriaId) {
+      setErro("Selecione uma categoria ou escolha um item do catálogo.");
+      return;
+    }
+    if (usaCatalogo && !itemCatalogoId) {
+      setErro("Selecione um item do catálogo.");
+      return;
+    }
+
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
@@ -342,51 +344,27 @@ export default function EditarItemModal({
                 </div>
               )}
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Categoria
-                </label>
-                <select
-                  name="categoriaId"
-                  required
-                  value={categoriaId}
-                  onChange={(e) => {
-                    setCategoriaId(e.target.value);
-                    setItemCatalogoId("");
-                  }}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Selecione a categoria...</option>
-                  {categoriasDoTipo.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nome}
-                      {c.semItem ? " (sem item — só valor)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <SeletorCategoriaItemCatalogo
+                tipo={tipo}
+                categorias={categorias}
+                itensCatalogo={itensCatalogo}
+                categoriaId={categoriaId}
+                itemCatalogoId={itemCatalogoId}
+                onChangeCategoria={(novaCatId) => {
+                  setCategoriaId(novaCatId);
+                  setItemCatalogoId("");
+                }}
+                onChangeItem={(novoItemId, catIdCorrespondente) => {
+                  setItemCatalogoId(novoItemId);
+                  if (novoItemId && catIdCorrespondente) {
+                    setCategoriaId(catIdCorrespondente);
+                  }
+                }}
+                resetKey={resetKey}
+              />
 
               {categoriaSelecionada && usaCatalogo && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Item do Catálogo
-                    </label>
-                    <select
-                      name="itemCatalogoId"
-                      required
-                      value={itemCatalogoId}
-                      onChange={(e) => setItemCatalogoId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                    >
-                      <option value="">Selecione o item...</option>
-                      {itensDaCategoria.map((it) => (
-                        <option key={it.id} value={it.id}>
-                          {it.item} — {brl(it.valor)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">
                       Quantidade
@@ -402,7 +380,7 @@ export default function EditarItemModal({
                     />
                   </div>
                   {itemCatalogoSelecionado && (
-                    <div className="col-span-1 sm:col-span-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 flex justify-between">
+                    <div className="flex flex-col justify-center rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
                       <span>Valor Unitário: {brl(itemCatalogoSelecionado.valor)}</span>
                       <span className="font-semibold text-slate-900">
                         Valor Total: {brl(valorTotalCalculado)}
