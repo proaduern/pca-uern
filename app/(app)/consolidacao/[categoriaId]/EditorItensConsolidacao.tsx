@@ -22,6 +22,10 @@ export interface ItemConsolidadoDetalhe {
   nome: string;
   unidadeNome: string;
   dfdNumero?: string | null;
+  dfdDescricao?: string | null;
+  setorSolicitante?: string | null;
+  enquadramento?: string | null;
+  correlacao?: string | null;
   categoriaNome: string;
   quantidade: number;
   valorUnit: number | null;
@@ -48,6 +52,26 @@ export interface CatalogoOpcaoItem {
   tipoBem: "CONSUMO" | "PERMANENTE";
   categoriaId: string;
   categoriaNome: string;
+}
+
+type ColunaCompilada = "nome" | "demandantes" | "quantidade" | "valorUnit" | "valorTotal";
+type ColunaAjuste = "nome" | "unidade" | "quantidade" | "valorUnit" | "valorTotal";
+type DirecaoOrdenacao = "asc" | "desc";
+
+const ENQUADRAMENTO_LABEL: Record<string, string> = {
+  GERAL: "Cota Geral",
+  OP: "Cota OP",
+  CONVENIO: "Convênio",
+  RECURSO_EXTRA: "Recurso Extra",
+};
+
+function labelEnquadramento(enq?: string | null): string {
+  if (!enq) return "Cota Geral";
+  return ENQUADRAMENTO_LABEL[enq] ?? enq;
+}
+
+function chaveDuplicidadeUnidade(unidadeNome: string, nomeItem: string): string {
+  return `${unidadeNome.trim().toLowerCase()}||${nomeItem.trim().toLowerCase()}`;
 }
 
 export default function EditorItensConsolidacao({
@@ -81,7 +105,19 @@ export default function EditorItensConsolidacao({
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [filtroItens, setFiltroItens] = useState("");
+  const [somenteDuplicidades, setSomenteDuplicidades] = useState(false);
   const [mostrarExcluidos, setMostrarExcluidos] = useState(false);
+
+  // Ordenação — Aba Tabela Compilada
+  const [ordCompCol, setOrdCompCol] = useState<ColunaCompilada>("nome");
+  const [ordCompDir, setOrdCompDir] = useState<DirecaoOrdenacao>("asc");
+
+  // Ordenação — Aba Ajustar / Padronizar Itens
+  const [ordAjCol, setOrdAjCol] = useState<ColunaAjuste>("nome");
+  const [ordAjDir, setOrdAjDir] = useState<DirecaoOrdenacao>("asc");
+
+  // Modal Inspetor de Duplicidades (null = fechado, "ALL" = todos os grupos, ou chave específica)
+  const [duplicidadeInspecionada, setDuplicidadeInspecionada] = useState<string | null>(null);
 
   // Modal Catálogo
   const [modalCatalogoItem, setModalCatalogoItem] = useState<ItemConsolidadoDetalhe | null>(null);
@@ -113,14 +149,20 @@ export default function EditorItensConsolidacao({
     [itensAgrupados],
   );
 
-  // Detecta possíveis duplicidades da mesma unidade dentro desta consolidação
-  const chavesDuplicadasUnidade = useMemo(() => {
-    const contagem = new Map<string, number>();
+  // Mapeia grupos onde a MESMA unidade demandou o MESMO item 2+ vezes
+  const gruposDuplicidadeUnidade = useMemo(() => {
+    const mapa = new Map<string, ItemConsolidadoDetalhe[]>();
     for (const it of itensAtivos) {
-      const k = `${it.unidadeNome.toLowerCase()}||${it.nome.trim().toLowerCase()}`;
-      contagem.set(k, (contagem.get(k) ?? 0) + 1);
+      const k = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+      const lista = mapa.get(k) ?? [];
+      lista.push(it);
+      mapa.set(k, lista);
     }
-    return new Set([...contagem.entries()].filter(([, n]) => n > 1).map(([k]) => k));
+    const duplicados = new Map<string, ItemConsolidadoDetalhe[]>();
+    for (const [k, lista] of mapa.entries()) {
+      if (lista.length > 1) duplicados.set(k, lista);
+    }
+    return duplicados;
   }, [itensAtivos]);
 
   const nomesDistintosAtivos = useMemo(() => {
@@ -129,16 +171,64 @@ export default function EditorItensConsolidacao({
     );
   }, [itensAtivos]);
 
-  const itensAtivosFiltrados = useMemo(() => {
+  // Ordenação da Tabela Compilada
+  const itensAgrupadosOrdenados = useMemo(() => {
+    const lista = [...itensAgrupados];
+    const fator = ordCompDir === "asc" ? 1 : -1;
+    lista.sort((a, b) => {
+      switch (ordCompCol) {
+        case "nome":
+          return a.nome.localeCompare(b.nome, "pt-BR") * fator;
+        case "demandantes":
+          return a.demandantesTexto.localeCompare(b.demandantesTexto, "pt-BR") * fator;
+        case "quantidade":
+          return (a.quantidade - b.quantidade) * fator;
+        case "valorUnit":
+          return ((a.valorUnit ?? 0) - (b.valorUnit ?? 0)) * fator;
+        case "valorTotal":
+          return (a.valorTotal - b.valorTotal) * fator;
+      }
+    });
+    return lista;
+  }, [itensAgrupados, ordCompCol, ordCompDir]);
+
+  // Filtro + Ordenação da Aba Ajustar / Padronizar Itens
+  const itensAtivosFiltradosEOrdenados = useMemo(() => {
     const q = filtroItens.trim().toLowerCase();
-    if (!q) return itensAtivos;
-    return itensAtivos.filter(
-      (it) =>
+    const filtrados = itensAtivos.filter((it) => {
+      if (somenteDuplicidades) {
+        const k = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+        if (!gruposDuplicidadeUnidade.has(k)) return false;
+      }
+      if (!q) return true;
+      return (
         it.nome.toLowerCase().includes(q) ||
         it.unidadeNome.toLowerCase().includes(q) ||
-        (it.dfdNumero ?? "").toLowerCase().includes(q),
-    );
-  }, [itensAtivos, filtroItens]);
+        (it.dfdNumero ?? "").toLowerCase().includes(q) ||
+        (it.setorSolicitante ?? "").toLowerCase().includes(q)
+      );
+    });
+
+    const fator = ordAjDir === "asc" ? 1 : -1;
+    return [...filtrados].sort((a, b) => {
+      switch (ordAjCol) {
+        case "nome": {
+          const cmp = a.nome.localeCompare(b.nome, "pt-BR");
+          return cmp !== 0 ? cmp * fator : a.unidadeNome.localeCompare(b.unidadeNome, "pt-BR");
+        }
+        case "unidade": {
+          const cmp = a.unidadeNome.localeCompare(b.unidadeNome, "pt-BR");
+          return cmp !== 0 ? cmp * fator : a.nome.localeCompare(b.nome, "pt-BR");
+        }
+        case "quantidade":
+          return (a.quantidade - b.quantidade) * fator;
+        case "valorUnit":
+          return ((a.valorUnit ?? 0) - (b.valorUnit ?? 0)) * fator;
+        case "valorTotal":
+          return (a.valorTotal - b.valorTotal) * fator;
+      }
+    });
+  }, [itensAtivos, filtroItens, somenteDuplicidades, gruposDuplicidadeUnidade, ordAjCol, ordAjDir]);
 
   const opcoesCatalogoFiltradas = useMemo(() => {
     const q = buscaCatalogo.trim().toLowerCase();
@@ -158,6 +248,29 @@ export default function EditorItensConsolidacao({
     () => catalogoOpcoes.find((c) => c.id === catalogoSelecionadoId) ?? null,
     [catalogoOpcoes, catalogoSelecionadoId],
   );
+
+  function alternarOrdCompilada(col: ColunaCompilada) {
+    if (ordCompCol === col) {
+      setOrdCompDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setOrdCompCol(col);
+      setOrdCompDir(col === "nome" || col === "demandantes" ? "asc" : "desc");
+    }
+  }
+
+  function alternarOrdAjuste(col: ColunaAjuste) {
+    if (ordAjCol === col) {
+      setOrdAjDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setOrdAjCol(col);
+      setOrdAjDir(col === "nome" || col === "unidade" ? "asc" : "desc");
+    }
+  }
+
+  function setaOrdenacao(ativo: boolean, dir: DirecaoOrdenacao) {
+    if (!ativo) return <span className="ml-1 text-slate-300">↕</span>;
+    return <span className="ml-1 text-[#003366]">{dir === "asc" ? "↑" : "↓"}</span>;
+  }
 
   function executarAcao(fn: () => Promise<void>, msgSucesso: string, onDone?: () => void) {
     setErro(null);
@@ -191,6 +304,16 @@ export default function EditorItensConsolidacao({
     }
   }
 
+  // Grupos exibidos no modal Inspetor de Duplicidades
+  const gruposNoInspetor = useMemo(() => {
+    if (!duplicidadeInspecionada) return [];
+    if (duplicidadeInspecionada === "ALL") {
+      return Array.from(gruposDuplicidadeUnidade.entries());
+    }
+    const lista = gruposDuplicidadeUnidade.get(duplicidadeInspecionada);
+    return lista ? [[duplicidadeInspecionada, lista] as [string, ItemConsolidadoDetalhe[]]] : [];
+  }, [duplicidadeInspecionada, gruposDuplicidadeUnidade]);
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -199,9 +322,9 @@ export default function EditorItensConsolidacao({
             {tituloSecao} ({itensAgrupados.length} item(ns) compilado(s))
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Itens idênticos são agrupados automaticamente no DFD Consolidado, ETP e TR. Toda
-            padronização, alteração ou retirada técnica exige justificativa e fica registrada na
-            timeline do item.
+            Itens idênticos são agrupados automaticamente no DFD Consolidado, ETP e TR. Clique nos
+            cabeçalhos para ordenar. Toda padronização, alteração ou retirada técnica exige
+            justificativa e fica registrada na timeline do item.
           </p>
         </div>
 
@@ -239,22 +362,32 @@ export default function EditorItensConsolidacao({
         </div>
       )}
 
-      {chavesDuplicadasUnidade.size > 0 && podeEditar && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+      {gruposDuplicidadeUnidade.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
           <span>
-            ⚠️ Foram detectados <strong>{chavesDuplicadasUnidade.size}</strong> caso(s) em que a
-            mesma unidade demandou o mesmo item mais de uma vez. Revise na aba{" "}
-            <strong>Ajustar / Padronizar Itens</strong>.
+            ⚠️ Foram detectados <strong>{gruposDuplicidadeUnidade.size}</strong> caso(s) em que a{" "}
+            <strong>mesma unidade demandante</strong> lançou o mesmo item mais de uma vez (pode ser
+            duplicidade ou pedidos de setores internos / fontes distintas).
           </span>
-          {aba !== "ajustes" && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setAba("ajustes")}
+              onClick={() => setDuplicidadeInspecionada("ALL")}
               className="rounded-lg bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800"
             >
-              Revisar agora
+              🔍 Inspecionar duplicidades
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setAba("ajustes");
+                setSomenteDuplicidades(true);
+              }}
+              className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Filtrar na tabela
+            </button>
+          </div>
         </div>
       )}
 
@@ -269,10 +402,10 @@ export default function EditorItensConsolidacao({
         </div>
       )}
 
-      {/* ABA 1: TABELA COMPILADA (COMO VAI PARA DFD CONSOLIDADO, ETP E TR) */}
+      {/* ABA 1: TABELA COMPILADA (COM ORDENAÇÃO POR COLUNAS) */}
       {aba === "compilado" && (
         <div className="space-y-3">
-          {itensAgrupados.length === 0 ? (
+          {itensAgrupadosOrdenados.length === 0 ? (
             <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
               Nenhum item ativo nesta demanda. Restaure um item na aba{" "}
               <strong>Ajustar / Padronizar Itens</strong> ou devolva a demanda à PROAD.
@@ -280,19 +413,59 @@ export default function EditorItensConsolidacao({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-600">
                   <tr>
                     <th className="px-3 py-2">#</th>
-                    <th className="px-3 py-2">Item Compilado</th>
-                    <th className="px-3 py-2">Demandantes (Qtd.)</th>
-                    <th className="px-3 py-2 text-right">Qtd. Total</th>
-                    <th className="px-3 py-2 text-right">Valor Unit.</th>
-                    <th className="px-3 py-2 text-right">Valor Total</th>
+                    <th className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => alternarOrdCompilada("nome")}
+                        className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                      >
+                        Item Compilado {setaOrdenacao(ordCompCol === "nome", ordCompDir)}
+                      </button>
+                    </th>
+                    <th className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => alternarOrdCompilada("demandantes")}
+                        className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                      >
+                        Demandantes (Qtd.) {setaOrdenacao(ordCompCol === "demandantes", ordCompDir)}
+                      </button>
+                    </th>
+                    <th className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => alternarOrdCompilada("quantidade")}
+                        className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                      >
+                        Qtd. Total {setaOrdenacao(ordCompCol === "quantidade", ordCompDir)}
+                      </button>
+                    </th>
+                    <th className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => alternarOrdCompilada("valorUnit")}
+                        className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                      >
+                        Valor Unit. {setaOrdenacao(ordCompCol === "valorUnit", ordCompDir)}
+                      </button>
+                    </th>
+                    <th className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => alternarOrdCompilada("valorTotal")}
+                        className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                      >
+                        Valor Total {setaOrdenacao(ordCompCol === "valorTotal", ordCompDir)}
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {itensAgrupados.map((it, idx) => (
-                    <tr key={idx}>
+                  {itensAgrupadosOrdenados.map((it, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50/70">
                       <td className="px-3 py-2 text-slate-400">{idx + 1}</td>
                       <td className="px-3 py-2 font-medium text-slate-900">{it.nome}</td>
                       <td className="px-3 py-2 text-slate-600">{it.demandantesTexto}</td>
@@ -330,38 +503,94 @@ export default function EditorItensConsolidacao({
         </div>
       )}
 
-      {/* ABA 2: AJUSTE TÉCNICO ITEM A ITEM POR DEMANDANTE */}
+      {/* ABA 2: AJUSTE TÉCNICO ITEM A ITEM POR DEMANDANTE (COM ORDENAÇÃO + INSPETOR) */}
       {aba === "ajustes" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <input
-              type="text"
-              value={filtroItens}
-              onChange={(e) => setFiltroItens(e.target.value)}
-              placeholder="Filtrar por descrição do item, unidade demandante ou nº DFD..."
-              className="w-full sm:w-96 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-[#003366] focus:outline-none"
-            />
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={filtroItens}
+                onChange={(e) => setFiltroItens(e.target.value)}
+                placeholder="Filtrar por descrição, unidade demandante, setor ou nº DFD..."
+                className="w-full sm:w-96 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-[#003366] focus:outline-none"
+              />
+              {gruposDuplicidadeUnidade.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSomenteDuplicidades((v) => !v)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    somenteDuplicidades
+                      ? "border-amber-600 bg-amber-600 text-white"
+                      : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                  }`}
+                >
+                  ⚠️ Somente possíveis duplicidades ({gruposDuplicidadeUnidade.size})
+                </button>
+              )}
+            </div>
             <span className="text-[11px] text-slate-500">
-              Exibindo {itensAtivosFiltrados.length} de {itensAtivos.length} item(ns) ativo(s)
+              Exibindo {itensAtivosFiltradosEOrdenados.length} de {itensAtivos.length} item(ns)
+              ativo(s)
             </span>
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-600">
                 <tr>
-                  <th className="px-3 py-2">Item / Especificação</th>
-                  <th className="px-3 py-2">Demandante</th>
-                  <th className="px-3 py-2 text-right">Qtd.</th>
-                  <th className="px-3 py-2 text-right">Valor Unit.</th>
-                  <th className="px-3 py-2 text-right">Total</th>
+                  <th className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => alternarOrdAjuste("nome")}
+                      className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                    >
+                      Item / Especificação {setaOrdenacao(ordAjCol === "nome", ordAjDir)}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => alternarOrdAjuste("unidade")}
+                      className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                    >
+                      Demandante {setaOrdenacao(ordAjCol === "unidade", ordAjDir)}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => alternarOrdAjuste("quantidade")}
+                      className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                    >
+                      Qtd. {setaOrdenacao(ordAjCol === "quantidade", ordAjDir)}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => alternarOrdAjuste("valorUnit")}
+                      className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                    >
+                      Valor Unit. {setaOrdenacao(ordAjCol === "valorUnit", ordAjDir)}
+                    </button>
+                  </th>
+                  <th className="px-3 py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => alternarOrdAjuste("valorTotal")}
+                      className="inline-flex items-center font-semibold uppercase hover:text-[#003366]"
+                    >
+                      Total {setaOrdenacao(ordAjCol === "valorTotal", ordAjDir)}
+                    </button>
+                  </th>
                   <th className="px-3 py-2 text-right">Ações Técnicas</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {itensAtivosFiltrados.map((it) => {
-                  const chaveDup = `${it.unidadeNome.toLowerCase()}||${it.nome.trim().toLowerCase()}`;
-                  const possivelDup = chavesDuplicadasUnidade.has(chaveDup);
+                {itensAtivosFiltradosEOrdenados.map((it) => {
+                  const chaveDup = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+                  const ocorrenciasDup = gruposDuplicidadeUnidade.get(chaveDup);
 
                   return (
                     <tr key={`${it.origem}:${it.id}`} className="hover:bg-slate-50/70">
@@ -378,18 +607,30 @@ export default function EditorItensConsolidacao({
                               {it.totalAjustesHistorico} ajuste(s) na timeline
                             </span>
                           )}
-                          {possivelDup && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 border border-amber-300">
-                              ⚠️ Possível duplicidade nesta unidade
-                            </span>
+                          {ocorrenciasDup && (
+                            <button
+                              type="button"
+                              onClick={() => setDuplicidadeInspecionada(chaveDup)}
+                              className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-950 border border-amber-400 hover:bg-amber-200 transition cursor-pointer"
+                              title="Clique para comparar todas as ocorrências deste item nesta unidade"
+                            >
+                              ⚠️ Possível duplicidade nesta unidade ({ocorrenciasDup.length}x) —
+                              clique para comparar
+                            </button>
                           )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 align-top text-slate-700">
-                        <div>{it.unidadeNome}</div>
-                        {it.dfdNumero && (
-                          <div className="text-[10px] text-slate-400">DFD nº {it.dfdNumero}</div>
-                        )}
+                        <div className="font-medium text-slate-800">{it.unidadeNome}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                          {it.dfdNumero && <span>DFD nº {it.dfdNumero}</span>}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                            {labelEnquadramento(it.enquadramento)}
+                          </span>
+                          {it.setorSolicitante && it.setorSolicitante !== it.unidadeNome && (
+                            <span className="text-slate-500">• {it.setorSolicitante}</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 align-top text-right font-semibold text-slate-800">
                         {formatarQuantidade(it.quantidade)}
@@ -492,7 +733,8 @@ export default function EditorItensConsolidacao({
                       <div className="space-y-0.5">
                         <div className="font-medium text-slate-700 line-through">{it.nome}</div>
                         <div className="text-[11px] text-slate-500">
-                          Demandante: <strong>{it.unidadeNome}</strong> • Qtd.:{" "}
+                          Demandante: <strong>{it.unidadeNome}</strong>
+                          {it.dfdNumero ? ` (DFD nº ${it.dfdNumero})` : ""} • Qtd.:{" "}
                           {formatarQuantidade(it.quantidade)} • Valor: {brl(it.valorTotal)}
                         </div>
                         {it.exclusaoJustificativa && (
@@ -529,6 +771,197 @@ export default function EditorItensConsolidacao({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* MODAL INSPETOR COMPARATIVO DE DUPLICIDADES NA MESMA UNIDADE */}
+      {duplicidadeInspecionada && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDuplicidadeInspecionada(null);
+          }}
+        >
+          <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl space-y-4 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-amber-950">
+                  🔍 Inspetor de Possíveis Duplicidades na Mesma Unidade
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Este alerta indica que a <strong>mesma unidade demandante</strong> possui 2 ou
+                  mais lançamentos do mesmo item nesta consolidação. Compare o nº do DFD, o setor
+                  interno, a fonte (enquadramento) e a justificativa para decidir se é duplicidade
+                  ou pedido legítimo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDuplicidadeInspecionada(null)}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+            </div>
+
+            {gruposNoInspetor.length === 0 ? (
+              <p className="rounded-xl bg-emerald-50 px-4 py-4 text-center text-xs font-medium text-emerald-800">
+                ✅ Nenhuma duplicidade pendente para este item!
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {gruposNoInspetor.map(([chave, lista]) => {
+                  const primeiro = lista[0];
+                  const dfdsDistintos = new Set(lista.map((x) => x.dfdNumero ?? x.id)).size;
+                  const enqDistintos = new Set(lista.map((x) => labelEnquadramento(x.enquadramento)))
+                    .size;
+                  const setoresDistintos = new Set(
+                    lista.map((x) => (x.setorSolicitante || "").trim()).filter(Boolean),
+                  ).size;
+                  const somaQtd = lista.reduce((s, x) => s + x.quantidade, 0);
+                  const somaVal = lista.reduce((s, x) => s + x.valorTotal, 0);
+
+                  return (
+                    <div
+                      key={chave}
+                      className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">{primeiro.nome}</div>
+                          <div className="text-[11px] text-slate-600">
+                            Unidade: <strong>{primeiro.unidadeNome}</strong> •{" "}
+                            <strong>{lista.length} ocorrências</strong> • Soma:{" "}
+                            <strong>{formatarQuantidade(somaQtd)} un.</strong> ({brl(somaVal)})
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {dfdsDistintos === 1 ? (
+                            <span className="rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[10px] font-semibold text-red-800">
+                              Mesmo DFD (alta chance de duplicidade)
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {dfdsDistintos} DFDs distintos
+                            </span>
+                          )}
+                          {enqDistintos > 1 && (
+                            <span className="rounded-full bg-blue-100 border border-blue-300 px-2 py-0.5 text-[10px] font-semibold text-blue-900">
+                              Fontes/cotas diferentes ({enqDistintos})
+                            </span>
+                          )}
+                          {setoresDistintos > 1 && (
+                            <span className="rounded-full bg-emerald-100 border border-emerald-300 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                              Setores internos distintos ({setoresDistintos})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {lista.map((oc, idxOc) => {
+                          const outrosDfds = lista
+                            .filter((x) => x.id !== oc.id && x.dfdNumero)
+                            .map((x) => `DFD nº ${x.dfdNumero}`);
+                          const sugestaoJust =
+                            outrosDfds.length > 0
+                              ? `Duplicidade identificada na unidade ${oc.unidadeNome}: mesmo item já contemplado em ${outrosDfds.join(", ")}.`
+                              : `Item lançado em duplicidade na unidade ${oc.unidadeNome}.`;
+
+                          return (
+                            <div
+                              key={`${oc.origem}:${oc.id}`}
+                              className="rounded-xl border border-slate-200 bg-white p-3 text-xs space-y-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                    Ocorrência #{idxOc + 1}
+                                  </span>
+                                  {oc.dfdNumero ? (
+                                    <span className="rounded bg-slate-100 border border-slate-200 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
+                                      DFD nº {oc.dfdNumero}
+                                    </span>
+                                  ) : (
+                                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                                      Inclusão Técnica
+                                    </span>
+                                  )}
+                                  <span className="rounded bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                                    {labelEnquadramento(oc.enquadramento)}
+                                  </span>
+                                  {oc.setorSolicitante && (
+                                    <span className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                                      Setor: {oc.setorSolicitante}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-semibold text-slate-900">
+                                  Qtd.: {formatarQuantidade(oc.quantidade)} •{" "}
+                                  {brl(oc.valorTotal)}
+                                </div>
+                              </div>
+
+                              {oc.dfdDescricao && (
+                                <p className="text-[11px] text-slate-600">
+                                  <strong>Objeto do DFD:</strong> {oc.dfdDescricao}
+                                </p>
+                              )}
+                              {oc.correlacao && (
+                                <p className="text-[11px] text-slate-600">
+                                  <strong>Justificativa / Aplicação informada:</strong>{" "}
+                                  {oc.correlacao}
+                                </p>
+                              )}
+
+                              <div className="pt-1 flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirTimeline(oc)}
+                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                                >
+                                  🕒 Timeline
+                                </button>
+                                {podeEditar && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDuplicidadeInspecionada(null);
+                                        setModalEditarItem(oc);
+                                        setNovaDescricao(oc.nome);
+                                        setNovaQuantidade(String(oc.quantidade));
+                                        setUnificadoDeOutro(false);
+                                        setJustificativaEdicao("");
+                                      }}
+                                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                      ✏️ Editar Qtd./Descrição
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDuplicidadeInspecionada(null);
+                                        setModalExcluirItem(oc);
+                                        setJustificativaExclusao(sugestaoJust);
+                                      }}
+                                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                    >
+                                      🗑 Retirar esta duplicata
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -825,8 +1258,9 @@ export default function EditorItensConsolidacao({
               </h3>
               <p className="text-xs text-slate-600 mt-1">
                 Item: <strong>{modalExcluirItem.nome}</strong> — Demandante:{" "}
-                <strong>{modalExcluirItem.unidadeNome}</strong> (Qtd.:{" "}
-                {formatarQuantidade(modalExcluirItem.quantidade)}).
+                <strong>{modalExcluirItem.unidadeNome}</strong>
+                {modalExcluirItem.dfdNumero ? ` (DFD nº ${modalExcluirItem.dfdNumero})` : ""} •
+                Qtd.: {formatarQuantidade(modalExcluirItem.quantidade)}.
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 O item deixará de compor o DFD Consolidado, ETP e TR, mas permanecerá preservado no

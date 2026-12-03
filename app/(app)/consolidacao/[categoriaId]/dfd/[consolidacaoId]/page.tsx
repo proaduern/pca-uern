@@ -29,7 +29,12 @@ export default async function EditarDfdConsolidadoPage({
         estudoTecnicoPreliminar: { select: { status: true } },
         itensDfd: {
           include: {
-            dfd: { include: { unidade: true } },
+            dfd: {
+              include: {
+                unidade: true,
+                setorInterno: { select: { nome: true } },
+              },
+            },
             categoria: true,
             _count: { select: { historicoAjustes: true } },
           },
@@ -94,6 +99,10 @@ export default async function EditarDfdConsolidadoPage({
     nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
     unidadeNome: it.dfd.unidade.nome,
     dfdNumero: `${String(it.dfd.numero).padStart(4, "0")}/${it.dfd.ano}`,
+    dfdDescricao: it.dfd.descricaoSumaria,
+    setorSolicitante: it.setorSolicitanteTexto ?? it.dfd.setorInterno?.nome ?? null,
+    enquadramento: it.enquadramento,
+    correlacao: it.correlacao,
     categoriaNome: it.categoria.nome,
     quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
     valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
@@ -113,6 +122,10 @@ export default async function EditarDfdConsolidadoPage({
     nome: it.item,
     unidadeNome: `${consolidacao.setorTecnico.nome} (Inclusão Técnica)`,
     dfdNumero: null,
+    dfdDescricao: null,
+    setorSolicitante: consolidacao.setorTecnico.nome,
+    enquadramento: "GERAL",
+    correlacao: it.correlacao,
     categoriaNome: consolidacao.categoria.nome,
     quantidade: Number(it.quantidade),
     valorUnit: Number(it.valorUnit),
