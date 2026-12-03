@@ -39,12 +39,16 @@ export default async function SetorTecnicoHomePage({
           categoria: true,
           setorTecnico: { select: { id: true, nome: true } },
           itensDfd: {
+            where: { excluidoTecnicamente: false },
             include: {
               dfd: { include: { unidade: { select: { nome: true } } } },
             },
             orderBy: { createdAt: "asc" },
           },
-          itensTecnicos: { orderBy: { createdAt: "asc" } },
+          itensTecnicos: {
+            where: { excluidoTecnicamente: false },
+            orderBy: { createdAt: "asc" },
+          },
           estudoTecnicoPreliminar: { select: { status: true } },
           analiseRiscos: { select: { status: true } },
           instrumentoMedicaoResultado: { select: { status: true } },

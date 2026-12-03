@@ -115,6 +115,14 @@ export async function resolverFaseItemPipelineDfd(itemId: string): Promise<FaseI
     },
   });
 
+  if (item.excluidoTecnicamente) {
+    return {
+      label: "Retirado pelo Setor Técnico (justificado)",
+      badge: "neutral",
+      executado: false,
+    };
+  }
+
   if (item.categoria.fluxoContinuo) {
     return { label: "Concluído — Fluxo Contínuo", badge: "ok", executado: true };
   }
@@ -239,6 +247,8 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
     include: {
       dfd: true,
       substituicaoPor: { select: { nome: true } },
+      exclusaoTecnicaPor: { select: { nome: true } },
+      historicoAjustes: { orderBy: { createdAt: "asc" } },
       consolidacaoTecnica: {
         include: { statusLicitacao: { orderBy: { createdAt: "asc" } }, estudoTecnicoPreliminar: true },
       },
@@ -257,7 +267,7 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
       desc: "",
     });
   }
-  if (item.itemSubstituidoNome) {
+  if (item.itemSubstituidoNome && item.historicoAjustes.length === 0) {
     const dataSub = (item.substituicaoEm ?? item.dfd.updatedAt ?? item.dfd.createdAt).toISOString();
     const autorSub = item.substituicaoPor?.nome
       ? `Setor Técnico (${item.substituicaoPor.nome})`
@@ -283,6 +293,10 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
         : "Item Mesclado / Padronizado no Catálogo pela PROAD",
       desc: `Originalmente demandado como: "${item.itemSubstituidoNome}" → Vinculado ao item do catálogo: "${itemAtualNome}"${tipoMudou}${valorMudou}${motivoStr}`,
     });
+  }
+
+  for (const h of item.historicoAjustes) {
+    eventos.push(formatarEventoAjusteItem(h));
   }
   if (item.dfd.aprovadoEm) {
     eventos.push({ data: item.dfd.aprovadoEm.toISOString(), titulo: "DFD Aprovado pela PROAD", desc: "" });
@@ -427,4 +441,89 @@ export async function construirTimelineItemDfd(itemId: string): Promise<EventoTi
   }
 
   return eventos.sort((a, b) => a.data.localeCompare(b.data)).map((e) => ({ ...e, data: formatarDataHora(new Date(e.data)) }));
+}
+
+function formatarEventoAjusteItem(h: {
+  tipoAcao: string;
+  descricaoAnterior: string | null;
+  descricaoNova: string | null;
+  quantidadeAnterior: unknown;
+  quantidadeNova: unknown;
+  valorUnitAnterior: unknown;
+  valorUnitNovo: unknown;
+  justificativa: string;
+  autorNome: string;
+  createdAt: Date;
+}): EventoTimeline {
+  const titulos: Record<string, string> = {
+    PADRONIZACAO_CATALOGO: `Padronização pelo Catálogo — ${h.autorNome}`,
+    EDICAO_DESCRICAO: `Ajuste de Especificação — ${h.autorNome}`,
+    UNIFICACAO_ITEM: `Unificação de Item para Padronização — ${h.autorNome}`,
+    AJUSTE_QUANTIDADE: `Ajuste Técnico de Quantidade — ${h.autorNome}`,
+    EXCLUSAO_TECNICA: `Item Retirado da Demanda — ${h.autorNome}`,
+    RESTAURACAO_TECNICA: `Item Restaurado na Demanda — ${h.autorNome}`,
+  };
+  const partes: string[] = [];
+  if (h.descricaoAnterior && h.descricaoNova && h.descricaoAnterior !== h.descricaoNova) {
+    partes.push(`Descrição: "${h.descricaoAnterior}" → "${h.descricaoNova}"`);
+  } else if (h.tipoAcao === "EXCLUSAO_TECNICA" && h.descricaoAnterior) {
+    partes.push(`Item retirado: "${h.descricaoAnterior}"`);
+  } else if (h.tipoAcao === "RESTAURACAO_TECNICA" && h.descricaoNova) {
+    partes.push(`Item restaurado: "${h.descricaoNova}"`);
+  }
+  if (
+    h.quantidadeAnterior != null &&
+    h.quantidadeNova != null &&
+    Number(h.quantidadeAnterior) !== Number(h.quantidadeNova)
+  ) {
+    partes.push(`Qtd.: ${Number(h.quantidadeAnterior)} → ${Number(h.quantidadeNova)}`);
+  }
+  if (
+    h.valorUnitAnterior != null &&
+    h.valorUnitNovo != null &&
+    Math.abs(Number(h.valorUnitAnterior) - Number(h.valorUnitNovo)) > 0.005
+  ) {
+    partes.push(
+      `Valor unit. ref.: ${brl(Number(h.valorUnitAnterior))} → ${brl(Number(h.valorUnitNovo))}`,
+    );
+  }
+  partes.push(`Justificativa: ${h.justificativa}`);
+
+  return {
+    data: h.createdAt.toISOString(),
+    titulo: titulos[h.tipoAcao] ?? `Ajuste Técnico — ${h.autorNome}`,
+    desc: partes.join(" | "),
+  };
+}
+
+export async function construirTimelineItemTecnico(itemTecnicoId: string): Promise<EventoTimeline[]> {
+  const it = await prisma.itemTecnico.findUniqueOrThrow({
+    where: { id: itemTecnicoId },
+    include: {
+      criadoPor: { select: { nome: true } },
+      historicoAjustes: { orderBy: { createdAt: "asc" } },
+      consolidacaoTecnica: { select: { processoSEI: true, createdAt: true } },
+    },
+  });
+
+  const eventos: EventoTimeline[] = [
+    {
+      data: it.createdAt.toISOString(),
+      titulo: `Item Técnico incluído por ${it.criadoPor.nome}`,
+      desc: `${it.item} (Qtd.: ${Number(it.quantidade)}) — ${it.correlacao}`,
+    },
+  ];
+  for (const h of it.historicoAjustes) {
+    eventos.push(formatarEventoAjusteItem(h));
+  }
+  if (it.consolidacaoTecnica) {
+    eventos.push({
+      data: it.consolidacaoTecnica.createdAt.toISOString(),
+      titulo: "Vinculado à Consolidação Técnica",
+      desc: `Processo SEI ${it.consolidacaoTecnica.processoSEI}`,
+    });
+  }
+  return eventos
+    .sort((a, b) => a.data.localeCompare(b.data))
+    .map((e) => ({ ...e, data: formatarDataHora(new Date(e.data)) }));
 }

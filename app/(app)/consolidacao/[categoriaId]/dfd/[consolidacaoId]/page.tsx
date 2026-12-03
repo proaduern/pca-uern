@@ -2,13 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
-import { brl } from "@/lib/formato";
 import { carregarDfdConsolidadoParaPdf } from "@/lib/pdf/carregar-dfd-consolidado";
-import {
-  agruparItensConsolidacao,
-  formatarQuantidade,
-} from "@/lib/agrupar-itens-consolidacao";
+import { agruparItensConsolidacao } from "@/lib/agrupar-itens-consolidacao";
 import DfdConsolidadoForm from "./DfdConsolidadoForm";
+import EditorItensConsolidacao, {
+  type ItemConsolidadoDetalhe,
+} from "../../EditorItensConsolidacao";
 
 export default async function EditarDfdConsolidadoPage({
   params,
@@ -21,18 +20,33 @@ export default async function EditarDfdConsolidadoPage({
     return null;
   }
 
-  const consolidacao = await prisma.consolidacaoTecnica.findUnique({
-    where: { id: consolidacaoId },
-    include: {
-      categoria: true,
-      setorTecnico: true,
-      itensDfd: {
-        include: { dfd: { include: { unidade: true } }, categoria: true },
-        orderBy: { createdAt: "asc" },
+  const [consolidacao, itensCatalogoRaw] = await Promise.all([
+    prisma.consolidacaoTecnica.findUnique({
+      where: { id: consolidacaoId },
+      include: {
+        categoria: true,
+        setorTecnico: true,
+        estudoTecnicoPreliminar: { select: { status: true } },
+        itensDfd: {
+          include: {
+            dfd: { include: { unidade: true } },
+            categoria: true,
+            _count: { select: { historicoAjustes: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        itensTecnicos: {
+          include: { _count: { select: { historicoAjustes: true } } },
+          orderBy: { createdAt: "asc" },
+        },
       },
-      itensTecnicos: { orderBy: { createdAt: "asc" } },
-    },
-  });
+    }),
+    prisma.itemCatalogo.findMany({
+      where: { ativo: true },
+      include: { categoria: { select: { nome: true } } },
+      orderBy: [{ item: "asc" }],
+    }),
+  ]);
 
   if (
     !consolidacao ||
@@ -46,8 +60,11 @@ export default async function EditarDfdConsolidadoPage({
   if ("erro" in resultadoPdf) notFound();
   const dadosPdf = resultadoPdf.dados;
 
+  const itensDfdAtivos = consolidacao.itensDfd.filter((it) => !it.excluidoTecnicamente);
+  const itensTecnicosAtivos = consolidacao.itensTecnicos.filter((it) => !it.excluidoTecnicamente);
+
   const itensAgrupados = agruparItensConsolidacao([
-    ...consolidacao.itensDfd.map((it) => ({
+    ...itensDfdAtivos.map((it) => ({
       nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
       quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
       valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
@@ -57,7 +74,7 @@ export default async function EditarDfdConsolidadoPage({
       categoriaNome: it.categoria.nome,
       tipoBem: it.tipoBem,
     })),
-    ...consolidacao.itensTecnicos.map((it) => ({
+    ...itensTecnicosAtivos.map((it) => ({
       nome: it.item,
       quantidade: Number(it.quantidade),
       valorUnit: Number(it.valorUnit),
@@ -68,7 +85,63 @@ export default async function EditarDfdConsolidadoPage({
       tipoBem: it.tipoBem,
     })),
   ]);
-  const totalGeral = itensAgrupados.reduce((s, it) => s + it.valorTotal, 0);
+
+  const mapearDetalheDfd = (
+    it: (typeof consolidacao.itensDfd)[number],
+  ): ItemConsolidadoDetalhe => ({
+    id: it.id,
+    origem: "dfd",
+    nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+    unidadeNome: it.dfd.unidade.nome,
+    dfdNumero: `${String(it.dfd.numero).padStart(4, "0")}/${it.dfd.ano}`,
+    categoriaNome: it.categoria.nome,
+    quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
+    valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
+    valorTotal: Number(it.valorTotal),
+    itemSubstituidoNome: it.itemSubstituidoNome,
+    totalAjustesHistorico: it._count.historicoAjustes,
+    excluidoTecnicamente: it.excluidoTecnicamente,
+    exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
+    exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+  });
+
+  const mapearDetalheTecnico = (
+    it: (typeof consolidacao.itensTecnicos)[number],
+  ): ItemConsolidadoDetalhe => ({
+    id: it.id,
+    origem: "tecnico",
+    nome: it.item,
+    unidadeNome: `${consolidacao.setorTecnico.nome} (Inclusão Técnica)`,
+    dfdNumero: null,
+    categoriaNome: consolidacao.categoria.nome,
+    quantidade: Number(it.quantidade),
+    valorUnit: Number(it.valorUnit),
+    valorTotal: Number(it.valorTotal),
+    itemSubstituidoNome: it.itemSubstituidoNome,
+    totalAjustesHistorico: it._count.historicoAjustes,
+    excluidoTecnicamente: it.excluidoTecnicamente,
+    exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
+    exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+  });
+
+  const todosDetalhes: ItemConsolidadoDetalhe[] = [
+    ...consolidacao.itensDfd.map(mapearDetalheDfd),
+    ...consolidacao.itensTecnicos.map(mapearDetalheTecnico),
+  ];
+  const itensAtivosDetalhes = todosDetalhes.filter((i) => !i.excluidoTecnicamente);
+  const itensExcluidosDetalhes = todosDetalhes.filter((i) => i.excluidoTecnicamente);
+
+  const etpFinalizado = consolidacao.estudoTecnicoPreliminar?.status === "FINALIZADO";
+  const podeEditarItens = sessao.tipo === "ADMIN" || !etpFinalizado;
+
+  const catalogoOpcoes = itensCatalogoRaw.map((c) => ({
+    id: c.id,
+    item: c.item,
+    valor: Number(c.valor),
+    tipoBem: c.tipoBem,
+    categoriaId: c.categoriaId,
+    categoriaNome: c.categoria.nome,
+  }));
 
   return (
     <div className="space-y-6">
@@ -127,52 +200,18 @@ export default async function EditarDfdConsolidadoPage({
         }}
       />
 
-      {/* Tabela de Itens Consolidados (Agrupados com Demandantes) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="mb-3 text-sm font-bold text-slate-900">
-          Itens Consolidados deste DFD ({itensAgrupados.length} item(ns) compilado(s))
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-2">#</th>
-                <th className="px-3 py-2">Item Compilado</th>
-                <th className="px-3 py-2">Demandantes (Qtd.)</th>
-                <th className="px-3 py-2 text-right">Qtd. Total</th>
-                <th className="px-3 py-2 text-right">Valor Unit.</th>
-                <th className="px-3 py-2 text-right">Valor Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {itensAgrupados.map((it, idx) => (
-                <tr key={idx}>
-                  <td className="px-3 py-2 text-slate-400">{idx + 1}</td>
-                  <td className="px-3 py-2 font-medium text-slate-900">{it.nome}</td>
-                  <td className="px-3 py-2 text-slate-600">{it.demandantesTexto}</td>
-                  <td className="px-3 py-2 text-right font-semibold text-slate-800">
-                    {formatarQuantidade(it.quantidade)}
-                  </td>
-                  <td className="px-3 py-2 text-right text-slate-600">
-                    {it.valorUnit != null ? brl(it.valorUnit) : "—"}
-                  </td>
-                  <td className="px-3 py-2 text-right font-semibold text-slate-900">
-                    {brl(it.valorTotal)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t border-slate-200 bg-slate-50 font-bold text-slate-900">
-                <td colSpan={5} className="px-3 py-2 text-right">
-                  Total Consolidado:
-                </td>
-                <td className="px-3 py-2 text-right">{brl(totalGeral)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
+      {/* Gestão e Padronização dos Itens Consolidados (com Catálogo, Edição, Exclusão Justificada e Timeline) */}
+      <EditorItensConsolidacao
+        consolidacaoId={consolidacaoId}
+        categoriaId={categoriaId}
+        categoriaNome={consolidacao.categoria.nome}
+        podeEditar={podeEditarItens}
+        itensAtivos={itensAtivosDetalhes}
+        itensExcluidos={itensExcluidosDetalhes}
+        itensAgrupados={itensAgrupados}
+        catalogoOpcoes={catalogoOpcoes}
+        tituloSecao="Itens Consolidados deste DFD & Padronização Técnica"
+      />
     </div>
   );
 }

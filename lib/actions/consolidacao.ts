@@ -761,3 +761,491 @@ export async function salvarDfdConsolidadoAction(
   revalidatePath("/");
   revalidatePath("/etp-riscos");
 }
+
+async function exigirPermissaoAjusteConsolidacao(consolidacaoId: string) {
+  const sessao = await exigirSetorTecnico();
+  const cons = await prisma.consolidacaoTecnica.findUnique({
+    where: { id: consolidacaoId },
+    include: {
+      categoria: true,
+      setorTecnico: true,
+      estudoTecnicoPreliminar: { select: { id: true, status: true } },
+    },
+  });
+  if (!cons) throw new Error("Consolidação não encontrada.");
+  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
+    throw new Error("Você não tem permissão para ajustar itens desta demanda.");
+  }
+  if (sessao.tipo !== "ADMIN" && cons.estudoTecnicoPreliminar?.status === "FINALIZADO") {
+    throw new Error(
+      "O ETP desta demanda já foi finalizado. Alterações na lista de itens agora exigem atuação da PROAD (Admin).",
+    );
+  }
+  const autorNome =
+    sessao.tipo === "ADMIN"
+      ? `${sessao.nome || "PROAD"} (Admin)`
+      : cons.setorTecnico.nome;
+  const setorTecnicoId = sessao.tipo === "SETOR_TECNICO" ? sessao.id : cons.setorTecnicoId;
+  return { sessao, cons, autorNome, setorTecnicoId };
+}
+
+function revalidarRotasConsolidacao(categoriaId: string, consolidacaoId: string) {
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
+  revalidatePath(`/consolidacao/${categoriaId}`);
+  revalidatePath(`/consolidacao/${categoriaId}/dfd/${consolidacaoId}`);
+  revalidatePath(`/consolidacao/${categoriaId}/etp/${consolidacaoId}`);
+  revalidatePath(`/planejamento/${consolidacaoId}`);
+  revalidatePath("/admin/encaminhamento");
+}
+
+/**
+ * Padroniza um item de uma consolidação puxando diretamente do Catálogo Institucional.
+ * Atualiza automaticamente o valor unitário de referência para o valor do catálogo,
+ * preserva o snapshot original e grava entrada imutável na timeline (HistoricoAjusteItem).
+ */
+export async function padronizarItemPeloCatalogoConsolidacaoAction(input: {
+  consolidacaoId: string;
+  origem: "dfd" | "tecnico";
+  itemId: string;
+  itemCatalogoId: string;
+  justificativa: string;
+}) {
+  const { sessao, cons, autorNome, setorTecnicoId } = await exigirPermissaoAjusteConsolidacao(
+    input.consolidacaoId,
+  );
+  const justificativaLimpa = input.justificativa.trim();
+  if (justificativaLimpa.length < 5) {
+    throw new Error("Informe uma justificativa técnica (mínimo 5 caracteres) para a padronização.");
+  }
+
+  const itemCat = await prisma.itemCatalogo.findUnique({
+    where: { id: input.itemCatalogoId },
+    include: { categoria: { select: { nome: true } } },
+  });
+  if (!itemCat || !itemCat.ativo) {
+    throw new Error("Item do catálogo não encontrado ou inativo.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (input.origem === "dfd") {
+      const it = await tx.itemDfd.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item de DFD não encontrado nesta demanda consolidada.");
+      }
+      const descAnterior = it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)";
+      const qtd = it.quantidade != null ? Number(it.quantidade) : 1;
+      const vUnitAnterior = it.valorUnit != null ? Number(it.valorUnit) : null;
+      const vUnitNovo = Number(itemCat.valor);
+      const vTotalNovo = Number((vUnitNovo * qtd).toFixed(2));
+
+      await tx.itemDfd.update({
+        where: { id: it.id },
+        data: {
+          ...(it.itemSubstituidoNome
+            ? {}
+            : {
+                itemSubstituidoNome: descAnterior,
+                itemSubstituidoValorUnit: it.valorUnit,
+                itemSubstituidoTipoBem: it.tipoBem,
+              }),
+          itemCatalogoNome: itemCat.item,
+          itemNomeLivre: null,
+          valorUnit: vUnitNovo,
+          valorTotal: vTotalNovo,
+          tipoBem: itemCat.tipoBem,
+          substituicaoJustificativa: justificativaLimpa,
+          substituicaoPorId: setorTecnicoId,
+          substituicaoEm: new Date(),
+        },
+      });
+
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemDfdId: it.id,
+          tipoAcao: "PADRONIZACAO_CATALOGO",
+          descricaoAnterior: descAnterior,
+          descricaoNova: `${itemCat.item} (Catálogo: ${itemCat.categoria.nome})`,
+          quantidadeAnterior: qtd,
+          quantidadeNova: qtd,
+          valorUnitAnterior: vUnitAnterior,
+          valorUnitNovo: vUnitNovo,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    } else {
+      const it = await tx.itemTecnico.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item técnico não encontrado nesta demanda consolidada.");
+      }
+      const descAnterior = it.item;
+      const qtd = Number(it.quantidade);
+      const vUnitAnterior = Number(it.valorUnit);
+      const vUnitNovo = Number(itemCat.valor);
+      const vTotalNovo = Number((vUnitNovo * qtd).toFixed(2));
+
+      await tx.itemTecnico.update({
+        where: { id: it.id },
+        data: {
+          ...(it.itemSubstituidoNome
+            ? {}
+            : {
+                itemSubstituidoNome: descAnterior,
+                itemSubstituidoValorUnit: it.valorUnit,
+                itemSubstituidoTipoBem: it.tipoBem,
+              }),
+          item: itemCat.item,
+          valorUnit: vUnitNovo,
+          valorTotal: vTotalNovo,
+          tipoBem: itemCat.tipoBem,
+          substituicaoJustificativa: justificativaLimpa,
+          substituicaoEm: new Date(),
+        },
+      });
+
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemTecnicoId: it.id,
+          tipoAcao: "PADRONIZACAO_CATALOGO",
+          descricaoAnterior: descAnterior,
+          descricaoNova: `${itemCat.item} (Catálogo: ${itemCat.categoria.nome})`,
+          quantidadeAnterior: qtd,
+          quantidadeNova: qtd,
+          valorUnitAnterior: vUnitAnterior,
+          valorUnitNovo: vUnitNovo,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    }
+
+    // Força recompilação automática dos itens agrupados do ETP/TR
+    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+  });
+
+  revalidarRotasConsolidacao(cons.categoriaId, cons.id);
+}
+
+/**
+ * Permite ao Setor Técnico editar a descrição/especificação (inclusive unificando
+ * com a descrição de outro item da demanda) e/ou ajustar a quantidade,
+ * sempre com justificativa obrigatória registrada na timeline.
+ */
+export async function editarEspecificacaoItemConsolidacaoAction(input: {
+  consolidacaoId: string;
+  origem: "dfd" | "tecnico";
+  itemId: string;
+  novaDescricao: string;
+  novaQuantidade?: number | null;
+  tipoAcao?: "EDICAO_DESCRICAO" | "UNIFICACAO_ITEM" | "AJUSTE_QUANTIDADE";
+  justificativa: string;
+}) {
+  const { sessao, cons, autorNome, setorTecnicoId } = await exigirPermissaoAjusteConsolidacao(
+    input.consolidacaoId,
+  );
+  const novaDescricaoLimpa = input.novaDescricao.trim();
+  const justificativaLimpa = input.justificativa.trim();
+  if (novaDescricaoLimpa.length < 3) {
+    throw new Error("Informe uma descrição válida para o item (mínimo 3 caracteres).");
+  }
+  if (justificativaLimpa.length < 5) {
+    throw new Error("Informe a justificativa técnica da alteração (mínimo 5 caracteres).");
+  }
+  if (
+    input.novaQuantidade != null &&
+    (Number.isNaN(Number(input.novaQuantidade)) || Number(input.novaQuantidade) <= 0)
+  ) {
+    throw new Error("A quantidade deve ser maior que zero.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (input.origem === "dfd") {
+      const it = await tx.itemDfd.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item de DFD não encontrado nesta demanda consolidada.");
+      }
+      const descAnterior = it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)";
+      const qtdAnterior = it.quantidade != null ? Number(it.quantidade) : 1;
+      const qtdNova = input.novaQuantidade != null ? Number(input.novaQuantidade) : qtdAnterior;
+      const vUnit = it.valorUnit != null ? Number(it.valorUnit) : null;
+      const vTotalNovo =
+        vUnit != null
+          ? Number((vUnit * qtdNova).toFixed(2))
+          : qtdAnterior > 0 && qtdNova !== qtdAnterior
+            ? Number(((Number(it.valorTotal) / qtdAnterior) * qtdNova).toFixed(2))
+            : Number(it.valorTotal);
+
+      const tipoAcaoEfetivo =
+        input.tipoAcao ??
+        (descAnterior !== novaDescricaoLimpa ? "EDICAO_DESCRICAO" : "AJUSTE_QUANTIDADE");
+
+      await tx.itemDfd.update({
+        where: { id: it.id },
+        data: {
+          ...(it.itemSubstituidoNome
+            ? {}
+            : {
+                itemSubstituidoNome: descAnterior,
+                itemSubstituidoValorUnit: it.valorUnit,
+                itemSubstituidoTipoBem: it.tipoBem,
+              }),
+          ...(it.itemCatalogoNome != null
+            ? { itemCatalogoNome: novaDescricaoLimpa, itemNomeLivre: null }
+            : { itemNomeLivre: novaDescricaoLimpa }),
+          quantidade: qtdNova,
+          valorTotal: vTotalNovo,
+          substituicaoJustificativa: justificativaLimpa,
+          substituicaoPorId: setorTecnicoId,
+          substituicaoEm: new Date(),
+        },
+      });
+
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemDfdId: it.id,
+          tipoAcao: tipoAcaoEfetivo,
+          descricaoAnterior: descAnterior,
+          descricaoNova: novaDescricaoLimpa,
+          quantidadeAnterior: qtdAnterior,
+          quantidadeNova: qtdNova,
+          valorUnitAnterior: vUnit,
+          valorUnitNovo: vUnit,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    } else {
+      const it = await tx.itemTecnico.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item técnico não encontrado nesta demanda consolidada.");
+      }
+      const descAnterior = it.item;
+      const qtdAnterior = Number(it.quantidade);
+      const qtdNova = input.novaQuantidade != null ? Number(input.novaQuantidade) : qtdAnterior;
+      const vUnit = Number(it.valorUnit);
+      const vTotalNovo = Number((vUnit * qtdNova).toFixed(2));
+      const tipoAcaoEfetivo =
+        input.tipoAcao ??
+        (descAnterior !== novaDescricaoLimpa ? "EDICAO_DESCRICAO" : "AJUSTE_QUANTIDADE");
+
+      await tx.itemTecnico.update({
+        where: { id: it.id },
+        data: {
+          ...(it.itemSubstituidoNome
+            ? {}
+            : {
+                itemSubstituidoNome: descAnterior,
+                itemSubstituidoValorUnit: it.valorUnit,
+                itemSubstituidoTipoBem: it.tipoBem,
+              }),
+          item: novaDescricaoLimpa,
+          quantidade: qtdNova,
+          valorTotal: vTotalNovo,
+          substituicaoJustificativa: justificativaLimpa,
+          substituicaoEm: new Date(),
+        },
+      });
+
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemTecnicoId: it.id,
+          tipoAcao: tipoAcaoEfetivo,
+          descricaoAnterior: descAnterior,
+          descricaoNova: novaDescricaoLimpa,
+          quantidadeAnterior: qtdAnterior,
+          quantidadeNova: qtdNova,
+          valorUnitAnterior: vUnit,
+          valorUnitNovo: vUnit,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    }
+
+    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+  });
+
+  revalidarRotasConsolidacao(cons.categoriaId, cons.id);
+}
+
+/**
+ * Retira/exclui tecnicamente um item da consolidação (soft-delete),
+ * exigindo justificativa obrigatória e registrando o evento na timeline.
+ * O DFD original da unidade permanece preservado para auditoria.
+ */
+export async function excluirItemTecnicoConsolidacaoAction(input: {
+  consolidacaoId: string;
+  origem: "dfd" | "tecnico";
+  itemId: string;
+  justificativa: string;
+}) {
+  const { sessao, cons, autorNome, setorTecnicoId } = await exigirPermissaoAjusteConsolidacao(
+    input.consolidacaoId,
+  );
+  const justificativaLimpa = input.justificativa.trim();
+  if (justificativaLimpa.length < 8) {
+    throw new Error(
+      "A exclusão de um item exige justificativa técnica detalhada (mínimo 8 caracteres).",
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (input.origem === "dfd") {
+      const it = await tx.itemDfd.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item de DFD não encontrado nesta demanda consolidada.");
+      }
+      if (it.excluidoTecnicamente) {
+        throw new Error("Este item já foi retirado tecnicamente.");
+      }
+      const desc = it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)";
+      await tx.itemDfd.update({
+        where: { id: it.id },
+        data: {
+          excluidoTecnicamente: true,
+          exclusaoTecnicaJustificativa: justificativaLimpa,
+          exclusaoTecnicaEm: new Date(),
+          exclusaoTecnicaPorId: setorTecnicoId,
+        },
+      });
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemDfdId: it.id,
+          tipoAcao: "EXCLUSAO_TECNICA",
+          descricaoAnterior: desc,
+          quantidadeAnterior: it.quantidade != null ? Number(it.quantidade) : 1,
+          valorUnitAnterior: it.valorUnit != null ? Number(it.valorUnit) : null,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    } else {
+      const it = await tx.itemTecnico.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item técnico não encontrado nesta demanda consolidada.");
+      }
+      if (it.excluidoTecnicamente) {
+        throw new Error("Este item já foi retirado tecnicamente.");
+      }
+      await tx.itemTecnico.update({
+        where: { id: it.id },
+        data: {
+          excluidoTecnicamente: true,
+          exclusaoTecnicaJustificativa: justificativaLimpa,
+          exclusaoTecnicaEm: new Date(),
+        },
+      });
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemTecnicoId: it.id,
+          tipoAcao: "EXCLUSAO_TECNICA",
+          descricaoAnterior: it.item,
+          quantidadeAnterior: Number(it.quantidade),
+          valorUnitAnterior: Number(it.valorUnit),
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    }
+
+    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+  });
+
+  revalidarRotasConsolidacao(cons.categoriaId, cons.id);
+}
+
+/**
+ * Restaura um item previamente retirado tecnicamente, registrando o evento na timeline.
+ */
+export async function restaurarItemTecnicoConsolidacaoAction(input: {
+  consolidacaoId: string;
+  origem: "dfd" | "tecnico";
+  itemId: string;
+  justificativa: string;
+}) {
+  const { sessao, cons, autorNome, setorTecnicoId } = await exigirPermissaoAjusteConsolidacao(
+    input.consolidacaoId,
+  );
+  const justificativaLimpa = input.justificativa.trim();
+  if (justificativaLimpa.length < 5) {
+    throw new Error("Informe o motivo da restauração do item (mínimo 5 caracteres).");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (input.origem === "dfd") {
+      const it = await tx.itemDfd.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item de DFD não encontrado nesta demanda consolidada.");
+      }
+      const desc = it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)";
+      await tx.itemDfd.update({
+        where: { id: it.id },
+        data: {
+          excluidoTecnicamente: false,
+        },
+      });
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemDfdId: it.id,
+          tipoAcao: "RESTAURACAO_TECNICA",
+          descricaoNova: desc,
+          quantidadeNova: it.quantidade != null ? Number(it.quantidade) : 1,
+          valorUnitNovo: it.valorUnit != null ? Number(it.valorUnit) : null,
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    } else {
+      const it = await tx.itemTecnico.findUnique({ where: { id: input.itemId } });
+      if (!it || it.consolidacaoTecnicaId !== cons.id) {
+        throw new Error("Item técnico não encontrado nesta demanda consolidada.");
+      }
+      await tx.itemTecnico.update({
+        where: { id: it.id },
+        data: {
+          excluidoTecnicamente: false,
+        },
+      });
+      await tx.historicoAjusteItem.create({
+        data: {
+          consolidacaoTecnicaId: cons.id,
+          itemTecnicoId: it.id,
+          tipoAcao: "RESTAURACAO_TECNICA",
+          descricaoNova: it.item,
+          quantidadeNova: Number(it.quantidade),
+          valorUnitNovo: Number(it.valorUnit),
+          justificativa: justificativaLimpa,
+          autorNome,
+          autorPerfil: sessao.tipo,
+          setorTecnicoId,
+        },
+      });
+    }
+
+    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+  });
+
+  revalidarRotasConsolidacao(cons.categoriaId, cons.id);
+}

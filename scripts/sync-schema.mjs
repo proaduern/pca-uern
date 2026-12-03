@@ -25,6 +25,10 @@ const COLUNAS_ITEM_DFD = [
   `"setorSolicitanteTexto" TEXT`,
   `"codigoPncpReferencia" TEXT`,
   `"fonteEspecificacao" TEXT`,
+  `"excluidoTecnicamente" BOOLEAN NOT NULL DEFAULT false`,
+  `"exclusaoTecnicaJustificativa" TEXT`,
+  `"exclusaoTecnicaEm" TIMESTAMP(3)`,
+  `"exclusaoTecnicaPorId" TEXT`,
 ];
 
 const COLUNAS_CATEGORIA = [
@@ -45,6 +49,9 @@ const COLUNAS_ITEM_TECNICO = [
   `"fornecedorVencedorNome" TEXT`,
   `"fornecedorVencedorEmail" TEXT`,
   `"fornecedorVencedorTelefone" TEXT`,
+  `"excluidoTecnicamente" BOOLEAN NOT NULL DEFAULT false`,
+  `"exclusaoTecnicaJustificativa" TEXT`,
+  `"exclusaoTecnicaEm" TIMESTAMP(3)`,
 ];
 
 const COLUNAS_CONSOLIDACAO = [
@@ -265,6 +272,40 @@ export async function syncSchema() {
         "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT "ParametrosKpiLicitacao_pkey" PRIMARY KEY ("id")
       );
+    `);
+
+    await executarSilencioso(`
+      CREATE TABLE IF NOT EXISTS ${schemaPrefix}"HistoricoAjusteItem" (
+        "id" TEXT NOT NULL,
+        "consolidacaoTecnicaId" TEXT,
+        "itemDfdId" TEXT,
+        "itemTecnicoId" TEXT,
+        "tipoAcao" TEXT NOT NULL,
+        "descricaoAnterior" TEXT,
+        "descricaoNova" TEXT,
+        "quantidadeAnterior" DECIMAL(12,2),
+        "quantidadeNova" DECIMAL(12,2),
+        "valorUnitAnterior" DECIMAL(14,2),
+        "valorUnitNovo" DECIMAL(14,2),
+        "justificativa" TEXT NOT NULL,
+        "autorNome" TEXT NOT NULL,
+        "autorPerfil" TEXT NOT NULL,
+        "setorTecnicoId" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "HistoricoAjusteItem_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "HistoricoAjusteItem_itemDfdId_idx"
+      ON ${schemaPrefix}"HistoricoAjusteItem"("itemDfdId");
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "HistoricoAjusteItem_itemTecnicoId_idx"
+      ON ${schemaPrefix}"HistoricoAjusteItem"("itemTecnicoId");
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "HistoricoAjusteItem_consolidacaoTecnicaId_idx"
+      ON ${schemaPrefix}"HistoricoAjusteItem"("consolidacaoTecnicaId");
     `);
   }
 

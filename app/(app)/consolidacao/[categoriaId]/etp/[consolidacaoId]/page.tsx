@@ -2,17 +2,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
-import { brl } from "@/lib/formato";
 import {
   agruparItensConsolidacao,
   extrairCodigosPncpDistintos,
-  formatarQuantidade,
   resolverTituloConsolidacao,
 } from "@/lib/agrupar-itens-consolidacao";
 import EtpForm from "./EtpForm";
 import BannerDiligenciaAgente from "./BannerDiligenciaAgente";
 import IniciarDocumentoBotao from "../../../../IniciarDocumentoBotao";
 import { criarEtpAction } from "@/lib/actions/etp-riscos";
+import EditorItensConsolidacao, {
+  type ItemConsolidadoDetalhe,
+} from "../../EditorItensConsolidacao";
 
 export default async function EtpPage({
   params,
@@ -23,23 +24,34 @@ export default async function EtpPage({
   const sessao = await obterSessao();
   if (!sessao || (sessao.tipo !== "SETOR_TECNICO" && sessao.tipo !== "ADMIN")) return null;
 
-  const consolidacao = await prisma.consolidacaoTecnica.findUnique({
-    where: { id: consolidacaoId },
-    include: {
-      categoria: true,
-      setorTecnico: { select: { nome: true } },
-      itensDfd: {
-        include: {
-          categoria: true,
-          dfd: { include: { unidade: true } },
+  const [consolidacao, itensCatalogoRaw] = await Promise.all([
+    prisma.consolidacaoTecnica.findUnique({
+      where: { id: consolidacaoId },
+      include: {
+        categoria: true,
+        setorTecnico: { select: { nome: true } },
+        itensDfd: {
+          include: {
+            categoria: true,
+            dfd: { include: { unidade: true } },
+            _count: { select: { historicoAjustes: true } },
+          },
+          orderBy: { createdAt: "asc" },
         },
-        orderBy: { createdAt: "asc" },
+        itensTecnicos: {
+          include: { _count: { select: { historicoAjustes: true } } },
+          orderBy: { createdAt: "asc" },
+        },
+        estudoTecnicoPreliminar: true,
+        instrumentoMedicaoResultado: { select: { id: true, status: true } },
       },
-      itensTecnicos: { orderBy: { createdAt: "asc" } },
-      estudoTecnicoPreliminar: true,
-      instrumentoMedicaoResultado: { select: { id: true, status: true } },
-    },
-  });
+    }),
+    prisma.itemCatalogo.findMany({
+      where: { ativo: true },
+      include: { categoria: { select: { nome: true } } },
+      orderBy: [{ item: "asc" }],
+    }),
+  ]);
   if (
     !consolidacao ||
     consolidacao.categoriaId !== categoriaId ||
@@ -48,11 +60,14 @@ export default async function EtpPage({
     notFound();
   }
 
+  const itensDfdAtivos = consolidacao.itensDfd.filter((it) => !it.excluidoTecnicamente);
+  const itensTecnicosAtivos = consolidacao.itensTecnicos.filter((it) => !it.excluidoTecnicamente);
+
   const tituloDemanda = resolverTituloConsolidacao({
     tituloObjeto: consolidacao.tituloObjeto,
     categoriaNome: consolidacao.categoria.nome,
     consolidarPorObjeto: consolidacao.categoria.consolidarPorObjeto,
-    itensDfd: consolidacao.itensDfd,
+    itensDfd: itensDfdAtivos.length > 0 ? itensDfdAtivos : consolidacao.itensDfd,
   });
 
   const codigosPncp = extrairCodigosPncpDistintos({
@@ -65,7 +80,7 @@ export default async function EtpPage({
   });
 
   const itensAgrupados = agruparItensConsolidacao([
-    ...consolidacao.itensDfd.map((it) => ({
+    ...itensDfdAtivos.map((it) => ({
       nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
       quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
       valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
@@ -75,7 +90,7 @@ export default async function EtpPage({
       categoriaNome: it.categoria.nome,
       tipoBem: it.tipoBem,
     })),
-    ...consolidacao.itensTecnicos.map((it) => ({
+    ...itensTecnicosAtivos.map((it) => ({
       nome: it.item,
       quantidade: Number(it.quantidade),
       valorUnit: Number(it.valorUnit),
@@ -86,7 +101,54 @@ export default async function EtpPage({
       tipoBem: it.tipoBem,
     })),
   ]);
-  const totalItens = itensAgrupados.reduce((soma, it) => soma + it.valorTotal, 0);
+
+  const todosDetalhes: ItemConsolidadoDetalhe[] = [
+    ...consolidacao.itensDfd.map((it) => ({
+      id: it.id,
+      origem: "dfd" as const,
+      nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+      unidadeNome: it.dfd.unidade.nome,
+      dfdNumero: `${String(it.dfd.numero).padStart(4, "0")}/${it.dfd.ano}`,
+      categoriaNome: it.categoria.nome,
+      quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
+      valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
+      valorTotal: Number(it.valorTotal),
+      itemSubstituidoNome: it.itemSubstituidoNome,
+      totalAjustesHistorico: it._count.historicoAjustes,
+      excluidoTecnicamente: it.excluidoTecnicamente,
+      exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
+      exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+    })),
+    ...consolidacao.itensTecnicos.map((it) => ({
+      id: it.id,
+      origem: "tecnico" as const,
+      nome: it.item,
+      unidadeNome: `${consolidacao.setorTecnico.nome} (Inclusão Técnica)`,
+      dfdNumero: null,
+      categoriaNome: consolidacao.categoria.nome,
+      quantidade: Number(it.quantidade),
+      valorUnit: Number(it.valorUnit),
+      valorTotal: Number(it.valorTotal),
+      itemSubstituidoNome: it.itemSubstituidoNome,
+      totalAjustesHistorico: it._count.historicoAjustes,
+      excluidoTecnicamente: it.excluidoTecnicamente,
+      exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
+      exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+    })),
+  ];
+  const itensAtivosDetalhes = todosDetalhes.filter((i) => !i.excluidoTecnicamente);
+  const itensExcluidosDetalhes = todosDetalhes.filter((i) => i.excluidoTecnicamente);
+
+  const etpFinalizado = consolidacao.estudoTecnicoPreliminar?.status === "FINALIZADO";
+  const podeEditarItens = sessao.tipo === "ADMIN" || !etpFinalizado;
+  const catalogoOpcoes = itensCatalogoRaw.map((c) => ({
+    id: c.id,
+    item: c.item,
+    valor: Number(c.valor),
+    tipoBem: c.tipoBem,
+    categoriaId: c.categoriaId,
+    categoriaNome: c.categoria.nome,
+  }));
 
   const exibirImr =
     consolidacao.categoria.tipo === "SERVICO" ||
@@ -146,51 +208,17 @@ export default async function EtpPage({
         etpFinalizado={consolidacao.estudoTecnicoPreliminar?.status === "FINALIZADO"}
       />
 
-      <div className="rounded-2xl border border-slate-100 bg-white shadow-sm p-4">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">
-          Itens consolidados objeto da licitação ({itensAgrupados.length} item(ns) compilado(s)) — anexo automático do ETP / TR
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs uppercase text-slate-500 border-b border-slate-100">
-              <tr>
-                <th className="py-2 pr-2 font-medium">#</th>
-                <th className="py-2 pr-2 font-medium">Item Compilado</th>
-                <th className="py-2 pr-2 font-medium">Demandantes (Qtd.)</th>
-                <th className="py-2 pr-2 font-medium text-right">Qtd. Total</th>
-                <th className="py-2 pr-2 font-medium text-right">Valor unitário</th>
-                <th className="py-2 font-medium text-right">Valor total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {itensAgrupados.map((it, i) => (
-                <tr key={i}>
-                  <td className="py-2 pr-2 text-slate-400">{i + 1}</td>
-                  <td className="py-2 pr-2 font-medium text-slate-900">{it.nome}</td>
-                  <td className="py-2 pr-2 text-slate-600">{it.demandantesTexto}</td>
-                  <td className="py-2 pr-2 text-right font-semibold text-slate-800">
-                    {formatarQuantidade(it.quantidade)}
-                  </td>
-                  <td className="py-2 pr-2 text-right text-slate-600">
-                    {it.valorUnit != null ? brl(it.valorUnit) : "—"}
-                  </td>
-                  <td className="py-2 text-right font-semibold text-slate-900">
-                    {brl(it.valorTotal)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t border-slate-200 font-semibold text-slate-900 text-xs">
-                <td className="py-2 pr-2 text-right" colSpan={5}>
-                  Total Consolidado
-                </td>
-                <td className="py-2 text-right">{brl(totalItens)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
+      <EditorItensConsolidacao
+        consolidacaoId={consolidacaoId}
+        categoriaId={categoriaId}
+        categoriaNome={consolidacao.categoria.nome}
+        podeEditar={podeEditarItens}
+        itensAtivos={itensAtivosDetalhes}
+        itensExcluidos={itensExcluidosDetalhes}
+        itensAgrupados={itensAgrupados}
+        catalogoOpcoes={catalogoOpcoes}
+        tituloSecao="Itens Consolidados objeto da licitação — anexo automático do ETP / TR"
+      />
 
       {!consolidacao.estudoTecnicoPreliminar ? (
         <IniciarDocumentoBotao

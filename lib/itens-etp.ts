@@ -58,12 +58,13 @@ export async function obterOuInicializarItensEtp(
     include: {
       categoria: true,
       itensDfd: {
+        where: { excluidoTecnicamente: false },
         include: {
           dfd: { include: { unidade: true } },
           categoria: true,
         },
       },
-      itensTecnicos: true,
+      itensTecnicos: { where: { excluidoTecnicamente: false } },
     },
   });
 

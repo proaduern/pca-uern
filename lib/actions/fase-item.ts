@@ -2,7 +2,11 @@
 
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
-import { construirTimelineItemDfd, type EventoTimeline } from "@/lib/fase-item";
+import {
+  construirTimelineItemDfd,
+  construirTimelineItemTecnico,
+  type EventoTimeline,
+} from "@/lib/fase-item";
 
 export async function obterTimelineItemDfdAction(itemId: string): Promise<EventoTimeline[]> {
   const sessao = await obterSessao();
@@ -15,4 +19,13 @@ export async function obterTimelineItemDfdAction(itemId: string): Promise<Evento
     throw new Error("Este item não pertence ao seu setor interno.");
   }
   return construirTimelineItemDfd(itemId);
+}
+
+export async function obterTimelineItemTecnicoAction(itemId: string): Promise<EventoTimeline[]> {
+  const sessao = await obterSessao();
+  if (!sessao) throw new Error("Sessão expirada. Faça login novamente.");
+  if (sessao.tipo !== "SETOR_TECNICO" && sessao.tipo !== "ADMIN") {
+    throw new Error("Sem permissão para consultar este histórico.");
+  }
+  return construirTimelineItemTecnico(itemId);
 }

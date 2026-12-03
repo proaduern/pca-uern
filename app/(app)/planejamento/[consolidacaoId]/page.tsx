@@ -22,8 +22,11 @@ export default async function PlanejamentoDetalhePage({
       categoria: true,
       setorTecnico: true,
       planejamentoDesignado: true,
-      itensDfd: { include: { dfd: { include: { unidade: true } } } },
-      itensTecnicos: true,
+      itensDfd: {
+        where: { excluidoTecnicamente: false },
+        include: { dfd: { include: { unidade: true } } },
+      },
+      itensTecnicos: { where: { excluidoTecnicamente: false } },
       estudoTecnicoPreliminar: true,
       pesquisaDePrecos: { include: { itens: { orderBy: { ordem: "asc" } } } },
       termoReferencia: true,

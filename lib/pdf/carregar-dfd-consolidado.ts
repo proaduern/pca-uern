@@ -46,6 +46,7 @@ export async function carregarDfdConsolidadoParaPdf(
       setorTecnico: { include: { unidade: true } },
       estudoTecnicoPreliminar: true,
       itensDfd: {
+        where: { excluidoTecnicamente: false },
         include: {
           categoria: true,
           dfd: { include: { unidade: true, prioridade: true } },
@@ -53,6 +54,7 @@ export async function carregarDfdConsolidadoParaPdf(
         orderBy: { createdAt: "asc" },
       },
       itensTecnicos: {
+        where: { excluidoTecnicamente: false },
         include: { categoria: true },
         orderBy: { createdAt: "asc" },
       },

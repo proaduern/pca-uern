@@ -16,8 +16,11 @@ export async function carregarEtpParaPdf(consolidacaoTecnicaId: string): Promise
     include: {
       categoria: true,
       setorTecnico: true,
-      itensDfd: { include: { dfd: { include: { unidade: true } } } },
-      itensTecnicos: true,
+      itensDfd: {
+        where: { excluidoTecnicamente: false },
+        include: { dfd: { include: { unidade: true } } },
+      },
+      itensTecnicos: { where: { excluidoTecnicamente: false } },
       estudoTecnicoPreliminar: true,
     },
   });

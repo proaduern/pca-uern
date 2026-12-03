@@ -141,9 +141,11 @@ model SetorTecnico {
   categorias    Categoria[]
   consolidacoes ConsolidacaoTecnica[]
   itensTecnicos ItemTecnico[]
-  substituicoes ItemDfd[]             @relation("SubstituicaoPorSetor")
-  usuariosVinculados Usuario[]      @relation("UsuarioSetoresTecnicos")
-  dfdsEncaminhados   Dfd[]          @relation("DfdSetorTecnicoDestino")
+  substituicoes      ItemDfd[]             @relation("SubstituicaoPorSetor")
+  exclusoesTecnicas  ItemDfd[]             @relation("ExclusaoTecnicaPorSetor")
+  ajustesItens       HistoricoAjusteItem[]
+  usuariosVinculados Usuario[]             @relation("UsuarioSetoresTecnicos")
+  dfdsEncaminhados   Dfd[]                 @relation("DfdSetorTecnicoDestino")
 }
 
 // Login da Diretoria de Licitações e Contratos: vê todas as consolidações
@@ -712,6 +714,15 @@ model ItemDfd {
   substituicaoPor           SetorTecnico? @relation("SubstituicaoPorSetor", fields: [substituicaoPorId], references: [id])
   substituicaoEm            DateTime?
 
+  // Exclusão técnica justificada (soft-delete pelo Setor Técnico — preserva o DFD original e registra na timeline)
+  excluidoTecnicamente         Boolean       @default(false)
+  exclusaoTecnicaJustificativa String?
+  exclusaoTecnicaEm            DateTime?
+  exclusaoTecnicaPorId         String?
+  exclusaoTecnicaPor           SetorTecnico? @relation("ExclusaoTecnicaPorSetor", fields: [exclusaoTecnicaPorId], references: [id])
+
+  historicoAjustes HistoricoAjusteItem[]
+
   // Resultado da homologação (Licitação) — preenchido por item/grupo.
   resultadoHomologacao       ResultadoHomologacao?
   valorUnitarioHomologado    Decimal?              @db.Decimal(14, 2)
@@ -794,6 +805,13 @@ model ItemTecnico {
   itemSubstituidoTipoBem    TipoBem?
   substituicaoJustificativa String?
   substituicaoEm            DateTime?
+
+  // Exclusão técnica justificada (soft-delete)
+  excluidoTecnicamente         Boolean   @default(false)
+  exclusaoTecnicaJustificativa String?
+  exclusaoTecnicaEm            DateTime?
+
+  historicoAjustes HistoricoAjusteItem[]
 
   // Mesmo mecanismo de ItemDfd — ver comentário lá. ItemTecnico não tem
   // demandante, então não participa de Atendimento por Estoque nem Troca OP.
@@ -929,6 +947,7 @@ model ConsolidacaoTecnica {
   minutaAta                     MinutaAta?
   diligenciasJuridicas          DiligenciaJuridica[]
   itensEtp                      ItemEtp[]
+  historicoAjustesItens         HistoricoAjusteItem[]
 
   // Kit de Documentos Definitivos Pós-PGE (Edital Definitivo, TR, ETP, IMR, Riscos, Contrato/Ata)
   kitDefinitivoAprovadoEm     DateTime?
@@ -1727,4 +1746,38 @@ model SequencialDocumentoPca {
 
   @@unique([tipo, ano])
   @@map("sequenciais_documentos_pca")
+}
+
+// ---------------------------------------------------------------------------
+// Histórico Imutável de Ajustes Técnicos em Itens (Timeline de Auditoria)
+// ---------------------------------------------------------------------------
+
+model HistoricoAjusteItem {
+  id                    String               @id @default(cuid())
+  consolidacaoTecnicaId String?
+  consolidacaoTecnica   ConsolidacaoTecnica? @relation(fields: [consolidacaoTecnicaId], references: [id], onDelete: SetNull)
+  itemDfdId             String?
+  itemDfd               ItemDfd?             @relation(fields: [itemDfdId], references: [id], onDelete: Cascade)
+  itemTecnicoId         String?
+  itemTecnico           ItemTecnico?         @relation(fields: [itemTecnicoId], references: [id], onDelete: Cascade)
+
+  // PADRONIZACAO_CATALOGO | EDICAO_DESCRICAO | UNIFICACAO_ITEM | AJUSTE_QUANTIDADE | EXCLUSAO_TECNICA | RESTAURACAO_TECNICA
+  tipoAcao           String
+  descricaoAnterior  String?
+  descricaoNova      String?
+  quantidadeAnterior Decimal? @db.Decimal(12, 2)
+  quantidadeNova     Decimal? @db.Decimal(12, 2)
+  valorUnitAnterior  Decimal? @db.Decimal(14, 2)
+  valorUnitNovo      Decimal? @db.Decimal(14, 2)
+  justificativa      String
+
+  autorNome      String
+  autorPerfil    String        // SETOR_TECNICO | ADMIN
+  setorTecnicoId String?
+  setorTecnico   SetorTecnico? @relation(fields: [setorTecnicoId], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+
+  @@index([itemDfdId])
+  @@index([itemTecnicoId])
+  @@index([consolidacaoTecnicaId])
 }
