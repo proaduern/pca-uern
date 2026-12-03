@@ -25,12 +25,13 @@ const s = StyleSheet.create({
   tabela: { marginTop: 6, borderWidth: 1, borderColor: "#cbd5e1" },
   tabelaHeader: { flexDirection: "row", backgroundColor: "#f1f5f9", borderBottomWidth: 1, borderColor: "#cbd5e1" },
   tabelaLinha: { flexDirection: "row", borderBottomWidth: 1, borderColor: "#e2e8f0" },
-  tabelaCelula: { padding: 3.5, fontSize: 8 },
-  colItem: { width: "42%" },
-  colEnquadramento: { width: "22%", fontSize: 7.5 },
-  colQtd: { width: "10%", textAlign: "right" },
-  colValorUnit: { width: "13%", textAlign: "right" },
-  colValorTotal: { width: "13%", textAlign: "right" },
+  tabelaCelula: { padding: 3.5, fontSize: 7.8 },
+  colItem: { width: "29%" },
+  colDemandantes: { width: "23%", fontSize: 7 },
+  colEnquadramento: { width: "18%", fontSize: 7.2 },
+  colQtd: { width: "8%", textAlign: "right" },
+  colValorUnit: { width: "11%", textAlign: "right" },
+  colValorTotal: { width: "11%", textAlign: "right" },
   totalLinha: { flexDirection: "row", backgroundColor: "#f8fafc", fontWeight: "bold" },
   textoDestaque: { fontSize: 8, fontStyle: "italic", color: "#1e3a8a", marginBottom: 4 },
 });
@@ -51,6 +52,7 @@ export function TermoReferenciaDocumento({
       valorUnitarioEstimado: it.valorUnit ?? (it.quantidade ? it.valorTotal / it.quantidade : it.valorTotal),
       valorTotalEstimado: it.valorTotal,
       divisivel: it.divisivel ?? true,
+      unidadesDemandantes: it.demandantesTexto ?? null,
     })),
   );
 
@@ -94,6 +96,7 @@ export function TermoReferenciaDocumento({
           <View style={s.tabela}>
             <View style={s.tabelaHeader}>
               <Text style={[s.tabelaCelula, s.colItem]}>Item / Especificação</Text>
+              <Text style={[s.tabelaCelula, s.colDemandantes]}>Demandantes (Qtd.)</Text>
               <Text style={[s.tabelaCelula, s.colEnquadramento]}>Enquadramento LC 675</Text>
               <Text style={[s.tabelaCelula, s.colQtd]}>Qtd.</Text>
               <Text style={[s.tabelaCelula, s.colValorUnit]}>Valor Unit.</Text>
@@ -102,6 +105,7 @@ export function TermoReferenciaDocumento({
             {itensDesdobrados.map((it, i) => (
               <View key={i} style={s.tabelaLinha}>
                 <Text style={[s.tabelaCelula, s.colItem]}>{it.descricao}</Text>
+                <Text style={[s.tabelaCelula, s.colDemandantes]}>{it.unidadesDemandantes || "—"}</Text>
                 <Text style={[s.tabelaCelula, s.colEnquadramento]}>{it.enquadramentoTexto}</Text>
                 <Text style={[s.tabelaCelula, s.colQtd]}>{it.quantidade}</Text>
                 <Text style={[s.tabelaCelula, s.colValorUnit]}>{brl(it.valorUnitarioEstimado)}</Text>
@@ -110,6 +114,7 @@ export function TermoReferenciaDocumento({
             ))}
             <View style={s.totalLinha}>
               <Text style={[s.tabelaCelula, s.colItem]}>TOTAL GERAL ESTIMADO</Text>
+              <Text style={[s.tabelaCelula, s.colDemandantes]}></Text>
               <Text style={[s.tabelaCelula, s.colEnquadramento]}></Text>
               <Text style={[s.tabelaCelula, s.colQtd]}></Text>
               <Text style={[s.tabelaCelula, s.colValorUnit]}></Text>

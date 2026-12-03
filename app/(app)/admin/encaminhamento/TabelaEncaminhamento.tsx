@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import {
-  encaminharDfdAction,
-  encaminharLoteDfdsAction,
-  encaminharTodasPadraoAction,
-  reverterEncaminhamentoDfdAction,
+  encaminharDemandaCompiladaAction,
+  encaminharLoteDemandasCompiladasAction,
+  redirecionarConsolidacaoSetorAction,
+  reverterEncaminhamentoConsolidacaoAction,
+  type PayloadEncaminharDemandaCompilada,
 } from "@/lib/actions/admin";
 import { brl } from "@/lib/formato";
 import {
@@ -14,12 +15,10 @@ import {
   CheckCircle2,
   AlertCircle,
   Search,
-  Filter,
   ArrowRightLeft,
   RotateCcw,
-  Building2,
-  Calendar,
   Layers,
+  CornerUpLeft,
 } from "lucide-react";
 
 export interface SetorTecnicoOption {
@@ -27,178 +26,244 @@ export interface SetorTecnicoOption {
   nome: string;
 }
 
-export interface DfdEncaminhamentoItem {
-  id: string;
-  ano: number;
-  numero: number;
-  descricaoSumaria: string;
-  unidadeNome: string;
-  categoriaNome: string;
+export interface DemandaCompiladaEncaminhamento {
+  chave: string;
+  pcaAno: number;
+  consolidacaoId: string | null;
+  bloco: "MATERIAIS_AGRUPADOS" | "SERVICOS_AGRUPADOS" | "SERVICOS_E_OBRAS_POR_DEMANDA";
   categoriaId: string;
+  categoriaNome: string;
+  tituloObjeto: string;
+  codigosPncp: string[];
   setorTecnicoPadraoId: string | null;
   setorTecnicoPadraoNome: string;
-  setorTecnicoDestinoId: string | null;
-  setorTecnicoDestinoNome?: string | null;
-  statusEncaminhamento: "PENDENTE_DISTRIBUICAO" | "ENCAMINHADO_SETOR_TECNICO";
-  encaminhadoSetorEm: Date | string | null;
-  totalItens: number;
-  totalValor: number;
-  processoSeiOrigem?: string | null;
-  idSeiDfdOrigem?: string | null;
-  consolidado: boolean;
+  setorTecnicoAtualId: string | null;
+  setorTecnicoAtualNome: string | null;
+  statusEncaminhamento:
+    | "PENDENTE_ENCAMINHAMENTO"
+    | "ENCAMINHADO_SETOR_TECNICO"
+    | "DEVOLVIDO_PROAD";
+  encaminhadoEm: string | null;
+  devolucaoJustificativa: string | null;
+  devolvidoEm: string | null;
+  devolvidoPorSetorNome: string | null;
+  unidadeResumo: string;
+  qtdDfds: number;
+  qtdItens: number;
+  valorTotal: number;
+  processoSeiSugerido: string | null;
+  itensDfdIds: string[];
+  bloqueadoReversao: boolean;
 }
 
+const BLOCO_LABEL: Record<DemandaCompiladaEncaminhamento["bloco"], string> = {
+  MATERIAIS_AGRUPADOS: "Bloco I — Materiais (Agrupado)",
+  SERVICOS_AGRUPADOS: "Bloco II — Serviços (Agrupado)",
+  SERVICOS_E_OBRAS_POR_DEMANDA: "Bloco III — Por Demanda (Individual)",
+};
+
 export default function TabelaEncaminhamento({
-  dfdsPendentes,
-  dfdsEncaminhados,
+  demandasPendentes,
+  demandasEncaminhadas,
   setoresTecnicos,
 }: {
-  dfdsPendentes: DfdEncaminhamentoItem[];
-  dfdsEncaminhados: DfdEncaminhamentoItem[];
+  demandasPendentes: DemandaCompiladaEncaminhamento[];
+  demandasEncaminhadas: DemandaCompiladaEncaminhamento[];
   setoresTecnicos: SetorTecnicoOption[];
 }) {
-  const [abaAtiva, setAbaAtiva] = useState<"pendentes" | "encaminhados">("pendentes");
+  const [abaAtiva, setAbaAtiva] = useState<"pendentes" | "encaminhadas">(
+    demandasPendentes.length > 0 ? "pendentes" : "encaminhadas",
+  );
   const [busca, setBusca] = useState("");
   const [filtroSetor, setFiltroSetor] = useState<string>("todos");
+  const [filtroBloco, setFiltroBloco] = useState<string>("todos");
   const [isPending, startTransition] = useTransition();
   const [msgSucesso, setMsgSucesso] = useState<string | null>(null);
   const [msgErro, setMsgErro] = useState<string | null>(null);
 
-  // Mapeamento de setor escolhido por DFD no dropdown: dfdId -> setorTecnicoId
   const [destinosEscolhidos, setDestinosEscolhidos] = useState<Record<string, string>>(() => {
     const mapa: Record<string, string> = {};
-    for (const d of dfdsPendentes) {
-      mapa[d.id] = d.setorTecnicoDestinoId || d.setorTecnicoPadraoId || (setoresTecnicos[0]?.id ?? "");
-    }
-    for (const d of dfdsEncaminhados) {
-      mapa[d.id] = d.setorTecnicoDestinoId || d.setorTecnicoPadraoId || (setoresTecnicos[0]?.id ?? "");
+    for (const d of [...demandasPendentes, ...demandasEncaminhadas]) {
+      mapa[d.chave] =
+        d.setorTecnicoAtualId || d.setorTecnicoPadraoId || (setoresTecnicos[0]?.id ?? "");
     }
     return mapa;
   });
 
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
-  const listaAtual = abaAtiva === "pendentes" ? dfdsPendentes : dfdsEncaminhados;
+  const listaAtual = abaAtiva === "pendentes" ? demandasPendentes : demandasEncaminhadas;
 
   const filtrados = listaAtual.filter((d) => {
+    if (filtroBloco !== "todos" && d.bloco !== filtroBloco) return false;
     if (filtroSetor !== "todos") {
-      const setorId = abaAtiva === "pendentes" ? d.setorTecnicoPadraoId : d.setorTecnicoDestinoId;
-      if (setorId !== filtroSetor) return false;
+      const setorRef =
+        abaAtiva === "pendentes"
+          ? d.setorTecnicoPadraoId || d.setorTecnicoAtualId
+          : d.setorTecnicoAtualId;
+      if (setorRef !== filtroSetor) return false;
     }
     if (!busca.trim()) return true;
     const q = busca.toLowerCase();
     return (
-      d.descricaoSumaria.toLowerCase().includes(q) ||
-      d.unidadeNome.toLowerCase().includes(q) ||
+      d.tituloObjeto.toLowerCase().includes(q) ||
       d.categoriaNome.toLowerCase().includes(q) ||
+      d.unidadeResumo.toLowerCase().includes(q) ||
       d.setorTecnicoPadraoNome.toLowerCase().includes(q) ||
-      (d.setorTecnicoDestinoNome || "").toLowerCase().includes(q) ||
-      (d.processoSeiOrigem || "").toLowerCase().includes(q) ||
-      (d.idSeiDfdOrigem || "").toLowerCase().includes(q) ||
-      `${d.numero}/${d.ano}`.includes(q)
+      (d.setorTecnicoAtualNome || "").toLowerCase().includes(q) ||
+      d.codigosPncp.some((c) => c.toLowerCase().includes(q)) ||
+      (d.processoSeiSugerido || "").toLowerCase().includes(q)
     );
   });
 
-  function alternarSelecao(id: string, marcado: boolean) {
+  const totalDevolvidas = demandasPendentes.filter(
+    (d) => d.statusEncaminhamento === "DEVOLVIDO_PROAD",
+  ).length;
+  const valorTotalPendentes = demandasPendentes.reduce((acc, it) => acc + it.valorTotal, 0);
+  const valorTotalEncaminhadas = demandasEncaminhadas.reduce((acc, it) => acc + it.valorTotal, 0);
+
+  function montarPayload(d: DemandaCompiladaEncaminhamento, setorId?: string): PayloadEncaminharDemandaCompilada {
+    return {
+      pcaAno: d.pcaAno,
+      consolidacaoId: d.consolidacaoId,
+      categoriaId: d.categoriaId,
+      tituloObjeto: d.tituloObjeto,
+      codigosPncp: d.codigosPncp,
+      processoSeiSugerido: d.processoSeiSugerido,
+      itensDfdIds: d.itensDfdIds,
+      setorTecnicoDestinoId: setorId || destinosEscolhidos[d.chave] || d.setorTecnicoPadraoId || "",
+    };
+  }
+
+  function alternarSelecao(chave: string, marcado: boolean) {
     setSelecionados((atual) => {
       const novo = new Set(atual);
-      if (marcado) novo.add(id);
-      else novo.delete(id);
+      if (marcado) novo.add(chave);
+      else novo.delete(chave);
       return novo;
     });
   }
 
   function alternarTodos(marcado: boolean) {
-    setSelecionados(marcado ? new Set(filtrados.map((d) => d.id)) : new Set());
+    setSelecionados(marcado ? new Set(filtrados.map((d) => d.chave)) : new Set());
   }
 
-  function alterarDestino(dfdId: string, novoSetorId: string) {
-    setDestinosEscolhidos((prev) => ({
-      ...prev,
-      [dfdId]: novoSetorId,
-    }));
-  }
-
-  function encaminharIndividual(dfdId: string) {
-    const setorId = destinosEscolhidos[dfdId];
-    if (!setorId) {
+  function encaminharIndividual(d: DemandaCompiladaEncaminhamento) {
+    const payload = montarPayload(d);
+    if (!payload.setorTecnicoDestinoId) {
       setMsgErro("Selecione um Setor Técnico de destino.");
       return;
     }
     setMsgErro(null);
     setMsgSucesso(null);
     startTransition(async () => {
-      const res = await encaminharDfdAction(dfdId, setorId);
+      const res = await encaminharDemandaCompiladaAction(payload);
       if (res.erro) {
         setMsgErro(res.erro);
       } else {
-        setMsgSucesso("Demanda encaminhada com sucesso para o Setor Técnico!");
+        setMsgSucesso(`Demanda "${d.tituloObjeto}" encaminhada com sucesso ao Setor Técnico!`);
         setSelecionados((prev) => {
           const n = new Set(prev);
-          n.delete(dfdId);
+          n.delete(d.chave);
           return n;
         });
       }
     });
   }
 
-  function encaminharSelecionados() {
+  function encaminharSelecionadas() {
     if (selecionados.size === 0) {
-      setMsgErro("Selecione ao menos um DFD para encaminhar.");
+      setMsgErro("Selecione ao menos uma demanda para encaminhar.");
       return;
     }
-    const payload = Array.from(selecionados).map((id) => ({
-      dfdId: id,
-      setorTecnicoDestinoId: destinosEscolhidos[id],
-    }));
+    const payloads = demandasPendentes
+      .filter((d) => selecionados.has(d.chave))
+      .map((d) => montarPayload(d))
+      .filter((p) => !!p.setorTecnicoDestinoId);
 
     setMsgErro(null);
     setMsgSucesso(null);
     startTransition(async () => {
-      const res = await encaminharLoteDfdsAction(payload);
+      const res = await encaminharLoteDemandasCompiladasAction(payloads);
       if (res.erro) {
         setMsgErro(res.erro);
       } else {
-        setMsgSucesso(`${payload.length} demanda(s) encaminhada(s) com sucesso aos respectivos Setores Técnicos!`);
+        setMsgSucesso(
+          `${res.totalEncaminhadas ?? payloads.length} demanda(s) compilada(s) encaminhada(s) aos respectivos Setores Técnicos!`,
+        );
         setSelecionados(new Set());
       }
     });
   }
 
   function encaminharTodasPadrao() {
-    if (!confirm(`Confirmar o encaminhamento de TODAS as ${dfdsPendentes.length} demandas aprovadas diretamente para seus Setores Técnicos Padrão?`)) {
+    const elegiveis = demandasPendentes.filter(
+      (d) => !!(destinosEscolhidos[d.chave] || d.setorTecnicoPadraoId),
+    );
+    if (elegiveis.length === 0) {
+      setMsgErro("Nenhuma demanda pendente com setor técnico definido.");
       return;
     }
+    if (
+      !confirm(
+        `Confirmar o encaminhamento de TODAS as ${elegiveis.length} demandas compiladas pendentes para os Setores Técnicos selecionados?`,
+      )
+    ) {
+      return;
+    }
+    const payloads = elegiveis.map((d) => montarPayload(d));
     setMsgErro(null);
     setMsgSucesso(null);
     startTransition(async () => {
-      const res = await encaminharTodasPadraoAction();
+      const res = await encaminharLoteDemandasCompiladasAction(payloads);
       if (res.erro) {
         setMsgErro(res.erro);
       } else {
-        setMsgSucesso(`Todas as ${res.totalEncaminhados ?? dfdsPendentes.length} demandas foram encaminhadas aos respectivos Setores Técnicos padrão!`);
+        setMsgSucesso(
+          `${res.totalEncaminhadas ?? payloads.length} demanda(s) encaminhada(s) aos respectivos Setores Técnicos sem duplicidade!`,
+        );
         setSelecionados(new Set());
       }
     });
   }
 
-  function reverterEncaminhamento(dfdId: string) {
-    if (!confirm("Deseja reverter esta demanda para 'Pendente de Distribuição'? O Setor Técnico deixará de vê-la até novo encaminhamento.")) {
+  function redirecionarSetor(d: DemandaCompiladaEncaminhamento) {
+    if (!d.consolidacaoId) return;
+    const novoSetor = destinosEscolhidos[d.chave];
+    if (!novoSetor || novoSetor === d.setorTecnicoAtualId) {
+      setMsgErro("Escolha um Setor Técnico diferente do atual para redirecionar.");
       return;
     }
     setMsgErro(null);
     setMsgSucesso(null);
     startTransition(async () => {
-      const res = await reverterEncaminhamentoDfdAction(dfdId);
+      const res = await redirecionarConsolidacaoSetorAction(d.consolidacaoId!, novoSetor);
       if (res.erro) {
         setMsgErro(res.erro);
       } else {
-        setMsgSucesso("Demanda retornada para a fila de distribuição da PROAD!");
+        const nomeSetor = setoresTecnicos.find((s) => s.id === novoSetor)?.nome ?? "novo setor";
+        setMsgSucesso(`Demanda "${d.tituloObjeto}" redirecionada para ${nomeSetor} (sem duplicidade).`);
       }
     });
   }
 
-  const valorTotalPendentes = dfdsPendentes.reduce((acc, it) => acc + it.totalValor, 0);
+  function reverterEncaminhamento(d: DemandaCompiladaEncaminhamento) {
+    if (!d.consolidacaoId) return;
+    if (
+      !confirm(
+        `Retornar "${d.tituloObjeto}" para a fila Pendente de Encaminhamento? O Setor Técnico deixará de vê-la até novo envio.`,
+      )
+    ) {
+      return;
+    }
+    setMsgErro(null);
+    setMsgSucesso(null);
+    startTransition(async () => {
+      const res = await reverterEncaminhamentoConsolidacaoAction(d.consolidacaoId!);
+      if (res.erro) setMsgErro(res.erro);
+      else setMsgSucesso(`Demanda "${d.tituloObjeto}" retornada para a fila de distribuição da PROAD.`);
+    });
+  }
 
   return (
     <div className="space-y-5">
@@ -206,35 +271,54 @@ export default function TabelaEncaminhamento({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-700">Aguardando Distribuição</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-700">
+              Pendentes / Devolvidas
+            </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-200/80 text-amber-800 text-xs font-black">
-              {dfdsPendentes.length}
+              {demandasPendentes.length}
             </span>
           </div>
-          <div className="mt-2 text-2xl font-black text-amber-900">{dfdsPendentes.length} DFDs</div>
-          <p className="mt-1 text-xs text-amber-700 font-medium">Total: {brl(valorTotalPendentes)}</p>
+          <div className="mt-2 text-2xl font-black text-amber-900">
+            {demandasPendentes.length} demandas
+          </div>
+          <p className="mt-1 text-xs text-amber-700 font-medium">
+            {brl(valorTotalPendentes)}
+            {totalDevolvidas > 0 ? ` • ${totalDevolvidas} devolvida(s) por setor` : ""}
+          </p>
         </div>
 
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Distribuídos / Em Setor</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+              Encaminhadas aos Setores
+            </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-200/80 text-emerald-800 text-xs font-black">
-              {dfdsEncaminhados.length}
+              {demandasEncaminhadas.length}
             </span>
           </div>
-          <div className="mt-2 text-2xl font-black text-emerald-900">{dfdsEncaminhados.length} DFDs</div>
-          <p className="mt-1 text-xs text-emerald-700 font-medium">Bancada de ETP, Riscos e Consolidação</p>
+          <div className="mt-2 text-2xl font-black text-emerald-900">
+            {demandasEncaminhadas.length} demandas
+          </div>
+          <p className="mt-1 text-xs text-emerald-700 font-medium">
+            {brl(valorTotalEncaminhadas)} • DFD Consolidado / ETP / Riscos
+          </p>
         </div>
 
         <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#003366]">Setores Técnicos Ativos</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-[#003366]">
+              Setores Técnicos Ativos
+            </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-200/80 text-[#003366] text-xs font-black">
               {setoresTecnicos.length}
             </span>
           </div>
-          <div className="mt-2 text-2xl font-black text-[#003366]">{setoresTecnicos.length} Setores</div>
-          <p className="mt-1 text-xs text-blue-700 font-medium">Incluindo Comissões e Comitês Especiais</p>
+          <div className="mt-2 text-2xl font-black text-[#003366]">
+            {setoresTecnicos.length} Setores
+          </div>
+          <p className="mt-1 text-xs text-blue-700 font-medium">
+            Isolamento estrito: cada setor vê apenas o que lhe foi encaminhado
+          </p>
         </div>
       </div>
 
@@ -266,262 +350,280 @@ export default function TabelaEncaminhamento({
               : "border-transparent text-slate-500 hover:text-slate-800"
           }`}
         >
-          <span>1. Pendentes de Distribuição</span>
+          <span>1. Pendentes de Encaminhamento</span>
           <span className="rounded-full bg-amber-100 text-amber-800 text-[11px] px-2 py-0.5 font-bold">
-            {dfdsPendentes.length}
+            {demandasPendentes.length}
           </span>
+          {totalDevolvidas > 0 && (
+            <span className="rounded-full bg-red-100 text-red-700 text-[11px] px-2 py-0.5 font-bold">
+              {totalDevolvidas} devolvida(s)
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => {
-            setAbaAtiva("encaminhados");
+            setAbaAtiva("encaminhadas");
             setSelecionados(new Set());
           }}
           className={`pb-3 px-4 text-sm font-bold border-b-2 transition flex items-center gap-2 ${
-            abaAtiva === "encaminhados"
+            abaAtiva === "encaminhadas"
               ? "border-[#003366] text-[#003366]"
               : "border-transparent text-slate-500 hover:text-slate-800"
           }`}
         >
-          <span>2. Demandas Já Distribuídas</span>
+          <span>2. Já Encaminhadas aos Setores</span>
           <span className="rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 font-bold">
-            {dfdsEncaminhados.length}
+            {demandasEncaminhadas.length}
           </span>
         </button>
       </div>
 
       {/* Barra de Ações e Filtros */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          {abaAtiva === "pendentes" && (
+          {abaAtiva === "pendentes" && demandasPendentes.length > 0 && (
             <>
               <button
                 type="button"
                 disabled={isPending || selecionados.size === 0}
-                onClick={encaminharSelecionados}
-                className="flex items-center gap-1.5 rounded-xl bg-[#003366] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244] disabled:opacity-50 transition"
+                onClick={encaminharSelecionadas}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#003366] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244] disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>Encaminhar Selecionadas ({selecionados.size})</span>
               </button>
-
               <button
                 type="button"
-                disabled={isPending || dfdsPendentes.length === 0}
+                disabled={isPending}
                 onClick={encaminharTodasPadrao}
-                className="flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-900 shadow-xs hover:bg-indigo-100 disabled:opacity-50 transition"
-                title="Encaminha todas as demandas pendentes automaticamente para os Setores Técnicos Padrão das suas Categorias"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
               >
-                <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-600" />
-                <span>Encaminhar Todas pelo Padrão ({dfdsPendentes.length})</span>
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                <span>Encaminhar Todas aos Setores Definidos ({demandasPendentes.length})</span>
               </button>
             </>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Filtro Setor */}
-          <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 shadow-xs">
-            <Filter className="h-3.5 w-3.5 text-slate-400" />
-            <select
-              value={filtroSetor}
-              onChange={(e) => setFiltroSetor(e.target.value)}
-              className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none"
-            >
-              <option value="todos">Todos os Setores Técnicos</option>
-              {setoresTecnicos.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nome}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Campo de Busca */}
-          <div className="relative min-w-[240px]">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Buscar unidade, objeto, DFD..."
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs placeholder:text-slate-400 focus:border-[#003366] focus:outline-none shadow-xs"
+              placeholder="Buscar demanda, categoria, ID PNCP..."
+              className="w-60 rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#003366] focus:outline-none"
             />
           </div>
+
+          <select
+            value={filtroBloco}
+            onChange={(e) => setFiltroBloco(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="todos">Todos os Blocos</option>
+            <option value="MATERIAIS_AGRUPADOS">Bloco I — Materiais</option>
+            <option value="SERVICOS_AGRUPADOS">Bloco II — Serviços Agrupados</option>
+            <option value="SERVICOS_E_OBRAS_POR_DEMANDA">Bloco III — Por Demanda</option>
+          </select>
+
+          <select
+            value={filtroSetor}
+            onChange={(e) => setFiltroSetor(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="todos">Todos os Setores</option>
+            {setoresTecnicos.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.nome}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* Tabela de Demandas */}
+      {/* Tabela */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
             <tr>
               {abaAtiva === "pendentes" && (
-                <th className="px-3 py-3 w-8">
+                <th className="w-9 px-3 py-3 text-center">
                   <input
                     type="checkbox"
                     checked={filtrados.length > 0 && selecionados.size === filtrados.length}
                     onChange={(e) => alternarTodos(e.target.checked)}
-                    className="rounded border-slate-300 text-[#003366] focus:ring-[#003366]"
                   />
                 </th>
               )}
-              <th className="px-3 py-3">DFD / Objeto</th>
-              <th className="px-3 py-3">Unidade Demandante</th>
-              <th className="px-3 py-3">Categoria</th>
-              <th className="px-3 py-3 text-right">Valor Total</th>
-              <th className="px-3 py-3">Setor Técnico Padrão</th>
-              <th className="px-3 py-3">
-                {abaAtiva === "pendentes" ? "Destino a Encaminhar" : "Setor Técnico Efetivo"}
-              </th>
-              <th className="px-3 py-3 text-right">Ação</th>
+              <th className="px-3 py-3">Demanda Compilada / Categoria</th>
+              <th className="px-3 py-3">ID(s) PNCP</th>
+              <th className="px-3 py-3">Itens / Valor</th>
+              <th className="px-3 py-3">Setor Técnico Destino</th>
+              <th className="px-3 py-3 text-right">Ações</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtrados.map((dfd) => {
-              const estaSelecionado = selecionados.has(dfd.id);
-              const setorDestinoId = destinosEscolhidos[dfd.id] || dfd.setorTecnicoDestinoId || dfd.setorTecnicoPadraoId || "";
-              const destinoDiferenteDoPadrao = dfd.setorTecnicoPadraoId && setorDestinoId !== dfd.setorTecnicoPadraoId;
-
-              return (
-                <tr
-                  key={dfd.id}
-                  className={`transition hover:bg-slate-50/80 ${estaSelecionado ? "bg-blue-50/40" : ""}`}
-                >
-                  {abaAtiva === "pendentes" && (
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        checked={estaSelecionado}
-                        onChange={(e) => alternarSelecao(dfd.id, e.target.checked)}
-                        className="rounded border-slate-300 text-[#003366] focus:ring-[#003366]"
-                      />
-                    </td>
-                  )}
-                  <td className="px-3 py-2.5">
-                    <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                      <Link
-                        href={`/dfd/${dfd.id}`}
-                        className="text-[#003366] hover:underline hover:text-blue-700"
-                        title="Ver / Editar DFD"
-                      >
-                        DFD {String(dfd.numero).padStart(4, "0")}/{dfd.ano}
-                      </Link>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 max-w-sm text-slate-600 font-normal">
-                      {dfd.descricaoSumaria}
-                    </p>
-                    {(dfd.processoSeiOrigem || dfd.idSeiDfdOrigem) && (
-                      <span className="mt-1 inline-block text-[10px] text-slate-400">
-                        SEI: {dfd.processoSeiOrigem || "—"} ({dfd.idSeiDfdOrigem || "—"})
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-slate-700 font-medium">
-                    {dfd.unidadeNome}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                      {dfd.categoriaNome}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-bold text-slate-800">
-                    {brl(dfd.totalValor)}
-                  </td>
-                  <td className="px-3 py-2.5 text-slate-600">
-                    <span className="text-[11px] font-medium text-slate-600">
-                      {dfd.setorTecnicoPadraoNome}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    {abaAtiva === "pendentes" ? (
-                      <div className="space-y-1">
-                        <select
-                          value={setorDestinoId}
-                          onChange={(e) => alterarDestino(dfd.id, e.target.value)}
-                          className={`w-full rounded-lg border px-2 py-1 text-xs font-semibold focus:outline-none ${
-                            destinoDiferenteDoPadrao
-                              ? "border-amber-400 bg-amber-50 text-amber-900"
-                              : "border-slate-200 bg-white text-slate-800"
-                          }`}
-                        >
-                          {setoresTecnicos.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.nome}
-                            </option>
-                          ))}
-                        </select>
-                        {destinoDiferenteDoPadrao && (
-                          <span className="block text-[10px] font-bold text-amber-700">
-                            ⚠ Alterado da categoria padrão
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <div>
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5 text-[11px]">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                          {dfd.setorTecnicoDestinoNome || dfd.setorTecnicoPadraoNome}
-                        </span>
-                        {dfd.encaminhadoSetorEm && (
-                          <span className="block mt-0.5 text-[10px] text-slate-400">
-                            Em {new Date(dfd.encaminhadoSetorEm).toLocaleDateString("pt-BR")}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    {abaAtiva === "pendentes" ? (
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() => encaminharIndividual(dfd.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#003366] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-[#002244] disabled:opacity-50 transition"
-                      >
-                        <Send className="h-3 w-3" />
-                        <span>Encaminhar</span>
-                      </button>
-                    ) : (
-                      <div className="flex items-center justify-end gap-1.5">
-                        {dfd.consolidado ? (
-                          <span
-                            className="text-[10px] font-bold text-slate-400"
-                            title="Esta demanda já teve itens consolidados no ETP/PCA pelo Setor Técnico"
-                          >
-                            Já consolidado
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => reverterEncaminhamento(dfd.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition"
-                            title="Reverter para Pendente de Distribuição"
-                          >
-                            <RotateCcw className="h-3 w-3 text-slate-500" />
-                            <span>Reverter</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-
-            {filtrados.length === 0 && (
+            {filtrados.length === 0 ? (
               <tr>
                 <td
-                  colSpan={abaAtiva === "pendentes" ? 8 : 7}
-                  className="px-4 py-8 text-center text-slate-400"
+                  colSpan={abaAtiva === "pendentes" ? 6 : 5}
+                  className="px-4 py-8 text-center text-sm text-slate-400"
                 >
-                  {abaAtiva === "pendentes"
-                    ? "Nenhuma demanda aprovada aguardando encaminhamento."
-                    : "Nenhuma demanda encaminhada encontrada com os filtros atuais."}
+                  Nenhuma demanda encontrada com os filtros atuais.
                 </td>
               </tr>
+            ) : (
+              filtrados.map((d) => {
+                const devolvida = d.statusEncaminhamento === "DEVOLVIDO_PROAD";
+                const destinoAtual = destinosEscolhidos[d.chave] ?? "";
+                const mudouSetor =
+                  abaAtiva === "encaminhadas" && destinoAtual && destinoAtual !== d.setorTecnicoAtualId;
+
+                return (
+                  <tr
+                    key={d.chave}
+                    className={devolvida ? "bg-red-50/40 hover:bg-red-50/70" : "hover:bg-slate-50/80"}
+                  >
+                    {abaAtiva === "pendentes" && (
+                      <td className="px-3 py-3 text-center align-top">
+                        <input
+                          type="checkbox"
+                          checked={selecionados.has(d.chave)}
+                          onChange={(e) => alternarSelecao(d.chave, e.target.checked)}
+                        />
+                      </td>
+                    )}
+                    <td className="px-3 py-3 align-top">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900">{d.tituloObjeto}</span>
+                        {devolvida && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                            <CornerUpLeft className="h-3 w-3" />
+                            Devolvida por {d.devolvidoPorSetorNome || "Setor Técnico"}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                          <Layers className="h-3 w-3" />
+                          {d.categoriaNome}
+                        </span>
+                        <span className="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-[#003366]">
+                          {BLOCO_LABEL[d.bloco]}
+                        </span>
+                        <span>Origem: {d.unidadeResumo}</span>
+                      </div>
+                      {devolvida && d.devolucaoJustificativa && (
+                        <div className="mt-2 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] text-red-800">
+                          <strong>Justificativa da devolução:</strong> {d.devolucaoJustificativa}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      {d.codigosPncp.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {d.codigosPncp.map((cod) => (
+                            <span
+                              key={cod}
+                              className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 border border-emerald-200"
+                            >
+                              {cod}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] font-medium text-amber-700">Sem ID PNCP</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 align-top whitespace-nowrap">
+                      <div className="font-bold text-slate-900">{brl(d.valorTotal)}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {d.qtdItens} item(ns) • {d.qtdDfds} DFD(s)
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      <select
+                        value={destinoAtual}
+                        disabled={isPending}
+                        onChange={(e) =>
+                          setDestinosEscolhidos((prev) => ({
+                            ...prev,
+                            [d.chave]: e.target.value,
+                          }))
+                        }
+                        className="w-52 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                      >
+                        <option value="">Selecione o setor...</option>
+                        {setoresTecnicos.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.nome}
+                            {s.id === d.setorTecnicoPadraoId ? " (Padrão)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        {abaAtiva === "pendentes"
+                          ? `Padrão da categoria: ${d.setorTecnicoPadraoNome}`
+                          : `Atual no setor: ${d.setorTecnicoAtualNome ?? "—"}`}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3 align-top text-right">
+                      <div className="flex flex-col items-end gap-1.5">
+                        {abaAtiva === "pendentes" ? (
+                          <button
+                            type="button"
+                            disabled={isPending || !destinoAtual}
+                            onClick={() => encaminharIndividual(d)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#003366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#002244] disabled:opacity-50"
+                          >
+                            <Send className="h-3 w-3" />
+                            <span>{devolvida ? "Reencaminhar" : "Encaminhar"}</span>
+                          </button>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              {mudouSetor && (
+                                <button
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() => redirecionarSetor(d)}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                                >
+                                  <ArrowRightLeft className="h-3 w-3" />
+                                  <span>Redirecionar</span>
+                                </button>
+                              )}
+                              {!d.bloqueadoReversao && d.consolidacaoId && (
+                                <button
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() => reverterEncaminhamento(d)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  <span>Reverter</span>
+                                </button>
+                              )}
+                            </div>
+                            {d.consolidacaoId && (
+                              <Link
+                                href={`/consolidacao/${d.categoriaId}`}
+                                className="text-[11px] font-medium text-[#003366] underline hover:text-[#002244]"
+                              >
+                                Abrir consolidação
+                              </Link>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

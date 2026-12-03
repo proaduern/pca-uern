@@ -1,11 +1,16 @@
+import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { exigirAdminNaPagina } from "@/lib/auth";
+import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
+import {
+  extrairCodigosPncpDistintos,
+  resolverTituloConsolidacao,
+} from "@/lib/agrupar-itens-consolidacao";
 import TabelaEncaminhamento, {
-  DfdEncaminhamentoItem,
-  SetorTecnicoOption,
+  type DemandaCompiladaEncaminhamento,
+  type SetorTecnicoOption,
 } from "./TabelaEncaminhamento";
-import { ArrowRightLeft, ShieldCheck } from "lucide-react";
-import Link from "next/link";
+import { ShieldCheck } from "lucide-react";
 
 export const metadata = {
   title: "Encaminhamento aos Setores Técnicos | PCA UERN",
@@ -14,32 +19,42 @@ export const metadata = {
 export default async function AdminEncaminhamentoPage() {
   await exigirAdminNaPagina();
 
-  const [dfdsAprovados, setoresTecnicos] = await Promise.all([
-    prisma.dfd.findMany({
+  const pcaAtivo = await prisma.pca.findFirst({
+    where: { ativo: true },
+    orderBy: { ano: "desc" },
+  });
+
+  const pcaAno = pcaAtivo?.ano ?? new Date().getFullYear() + 1;
+
+  const [itensPendentesConsolidacao, consolidacoesExistentes, setoresTecnicos] = await Promise.all([
+    prisma.itemDfd.findMany({
       where: {
-        status: "APROVADO",
+        consolidacaoTecnicaId: null,
+        dfd: { ano: pcaAno, status: "APROVADO" },
+        categoria: { ativa: true, fluxoContinuo: false, ignoraPCA: false },
       },
       include: {
-        unidade: { select: { id: true, nome: true } },
-        setorTecnicoDestino: { select: { id: true, nome: true } },
-        itens: {
-          select: {
-            id: true,
-            valorTotal: true,
-            consolidacaoTecnicaId: true,
-            categoria: {
-              select: {
-                id: true,
-                nome: true,
-                fluxoContinuo: true,
-                setorTecnicoId: true,
-                setorTecnico: { select: { id: true, nome: true } },
-              },
-            },
+        categoria: { include: { setorTecnico: { select: { id: true, nome: true } } } },
+        dfd: { include: { unidade: { select: { nome: true } } } },
+      },
+    }),
+    prisma.consolidacaoTecnica.findMany({
+      where: { pcaAno },
+      include: {
+        categoria: {
+          include: { setorTecnico: { select: { id: true, nome: true } } },
+        },
+        setorTecnico: { select: { id: true, nome: true } },
+        itensDfd: {
+          include: {
+            dfd: { include: { unidade: { select: { nome: true } } } },
           },
         },
+        itensTecnicos: true,
+        estudoTecnicoPreliminar: { select: { status: true } },
+        _count: { select: { statusLicitacao: true, processosExecucao: true } },
       },
-      orderBy: [{ ano: "desc" }, { numero: "asc" }],
+      orderBy: [{ createdAt: "desc" }],
     }),
     prisma.setorTecnico.findMany({
       where: { ativo: true },
@@ -48,58 +63,138 @@ export default async function AdminEncaminhamentoPage() {
     }),
   ]);
 
-  const dfdsFormatados: DfdEncaminhamentoItem[] = dfdsAprovados.map((d) => {
-    const primeiroItem = d.itens[0];
-    const cat = primeiroItem?.categoria;
-    const setorPadrao = cat?.setorTecnico;
-    const totalValor = d.itens.reduce((sum, it) => sum + Number(it.valorTotal || 0), 0);
-    const consolidado = d.itens.some((it) => it.consolidacaoTecnicaId !== null);
+  // 1. Compila os itens aprovados ainda pendentes (sem ConsolidacaoTecnica) conforme os 3 Blocos do PCA
+  const linhasPendentes = compilarLinhasPcaAno(
+    itensPendentesConsolidacao.map((it) => ({
+      id: it.id,
+      dfdId: it.dfdId,
+      dfdDescricaoSumaria: it.dfd.descricaoSumaria,
+      dfdIdSeiOrigem: it.idSeiDfdOrigem ?? it.dfd.idSeiDfdOrigem,
+      dfdProcessoSeiOrigem: it.processoSeiOrigem ?? it.dfd.processoSeiOrigem,
+      dfdTipoDemanda: it.dfd.tipoDemanda,
+      dfdStatus: it.dfd.status,
+      unidadeNome: it.dfd.unidade.nome,
+      categoriaId: it.categoriaId,
+      categoriaNome: it.categoria.nome,
+      categoriaTipo: it.categoria.tipo,
+      categoriaClassificacaoRubrica: it.categoria.classificacaoRubrica,
+      categoriaConsolidarPorObjeto: it.categoria.consolidarPorObjeto,
+      categoriaCodigoPcaPadrao: it.categoria.codigoPcaPadrao,
+      setorTecnicoId: it.categoria.setorTecnicoId,
+      setorTecnicoNome: it.categoria.setorTecnico?.nome ?? "Sem setor padrão",
+      enquadramento: it.enquadramento,
+      valorTotal: Number(it.valorTotal),
+      codigoPncpReferencia: it.codigoPncpReferencia,
+      consolidacaoCodigoPca: null,
+    })),
+  );
 
-    const categoriasUnicas = [
-      ...new Set(d.itens.map((it) => it.categoria?.nome).filter(Boolean)),
-    ];
-    const contagemPorSetor = new Map<string, number>();
-    for (const it of d.itens) {
-      const c = it.categoria;
-      const nomeSetor =
-        c?.setorTecnico?.nome ||
-        (c?.fluxoContinuo ? "SDHP / PROAD (Fluxo Contínuo)" : "Não definido");
-      contagemPorSetor.set(nomeSetor, (contagemPorSetor.get(nomeSetor) ?? 0) + 1);
-    }
-    const setoresDetalhados = [...contagemPorSetor.entries()];
-    const setorTecnicoPadraoNome =
-      setoresDetalhados.length === 0
-        ? "Não definido"
-        : setoresDetalhados.length === 1
-          ? setoresDetalhados[0][0]
-          : setoresDetalhados.map(([nome, qtd]) => `${nome} (${qtd})`).join(" + ");
-
+  const demandasPendentesNovas: DemandaCompiladaEncaminhamento[] = linhasPendentes.map((l) => {
+    const codigosPncp = extrairCodigosPncpDistintos({
+      codigoPca: l.codigoPncp,
+    });
     return {
-      id: d.id,
-      ano: d.ano,
-      numero: d.numero,
-      descricaoSumaria: d.descricaoSumaria || "Demanda sem descrição",
-      unidadeNome: d.unidade?.nome || "Unidade não identificada",
-      categoriaNome: categoriasUnicas.length > 0 ? categoriasUnicas.join(" + ") : "Sem categoria",
-      categoriaId: cat?.id || "",
-      setorTecnicoPadraoId: setorPadrao?.id || null,
-      setorTecnicoPadraoNome,
-      setorTecnicoDestinoId: d.setorTecnicoDestinoId,
-      setorTecnicoDestinoNome: d.setorTecnicoDestino?.nome || null,
-      statusEncaminhamento: d.statusEncaminhamento,
-      encaminhadoSetorEm: d.encaminhadoSetorEm,
-      totalItens: d.itens.length,
-      totalValor,
-      processoSeiOrigem: d.processoSeiOrigem,
-      idSeiDfdOrigem: d.idSeiDfdOrigem,
-      consolidado,
+      chave: `PEND_${l.chave}`,
+      pcaAno,
+      consolidacaoId: null,
+      bloco: l.bloco,
+      categoriaId: l.categoriaIdPrincipal,
+      categoriaNome: l.categoriaBaseNome,
+      tituloObjeto: l.objetoOuGrupoNome,
+      codigosPncp,
+      setorTecnicoPadraoId: l.setorTecnicoId,
+      setorTecnicoPadraoNome: l.setorTecnicoNome,
+      setorTecnicoAtualId: null,
+      setorTecnicoAtualNome: null,
+      statusEncaminhamento: "PENDENTE_ENCAMINHAMENTO",
+      encaminhadoEm: null,
+      devolucaoJustificativa: null,
+      devolvidoEm: null,
+      devolvidoPorSetorNome: null,
+      unidadeResumo: l.unidadeResumo,
+      qtdDfds: l.qtdDfds,
+      qtdItens: l.qtdItens,
+      valorTotal: l.total,
+      processoSeiSugerido: l.processoSeiSugerido,
+      itensDfdIds: l.itensDfdIds,
+      bloqueadoReversao: false,
     };
   });
 
-  const dfdsPendentes = dfdsFormatados.filter(
-    (d) => d.statusEncaminhamento === "PENDENTE_DISTRIBUICAO",
-  );
-  const dfdsEncaminhados = dfdsFormatados.filter(
+  // 2. Converte as ConsolidacaoTecnica já existentes (pendentes, devolvidas pelo setor ou já encaminhadas)
+  const demandasExistentes: DemandaCompiladaEncaminhamento[] = consolidacoesExistentes.map((c) => {
+    const titulo = resolverTituloConsolidacao({
+      tituloObjeto: c.tituloObjeto,
+      categoriaNome: c.categoria.nome,
+      consolidarPorObjeto: c.categoria.consolidarPorObjeto,
+      itensDfd: c.itensDfd,
+    });
+    const codigosPncp = extrairCodigosPncpDistintos({
+      codigosPncp: c.codigosPncp,
+      codigoPca: c.codigoPca,
+      itensCodigos: c.itensDfd.map((i) => i.codigoPncpReferencia),
+      fallbackCategoria: c.categoria.consolidarPorObjeto ? null : c.categoria.codigoPcaPadrao,
+    });
+    const unidades = [...new Set(c.itensDfd.map((i) => i.dfd.unidade.nome))];
+    const dfdIds = [...new Set(c.itensDfd.map((i) => i.dfdId))];
+    const valorTotal =
+      c.itensDfd.reduce((s, i) => s + Number(i.valorTotal || 0), 0) +
+      c.itensTecnicos.reduce((s, i) => s + Number(i.valorTotal || 0), 0);
+    const bloco =
+      c.categoria.tipo === "MATERIAL"
+        ? "MATERIAIS_AGRUPADOS"
+        : c.categoria.consolidarPorObjeto
+          ? "SERVICOS_E_OBRAS_POR_DEMANDA"
+          : "SERVICOS_AGRUPADOS";
+
+    const bloqueadoReversao =
+      c.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+      c._count.statusLicitacao > 0 ||
+      c._count.processosExecucao > 0;
+
+    return {
+      chave: `CONS_${c.id}`,
+      pcaAno: c.pcaAno,
+      consolidacaoId: c.id,
+      bloco,
+      categoriaId: c.categoriaId,
+      categoriaNome: c.categoria.nome,
+      tituloObjeto: titulo,
+      codigosPncp,
+      setorTecnicoPadraoId: c.categoria.setorTecnicoId,
+      setorTecnicoPadraoNome: c.categoria.setorTecnico?.nome ?? "Sem setor padrão",
+      setorTecnicoAtualId: c.setorTecnicoId,
+      setorTecnicoAtualNome: c.setorTecnico.nome,
+      statusEncaminhamento:
+        (c.statusEncaminhamento as DemandaCompiladaEncaminhamento["statusEncaminhamento"]) ||
+        "ENCAMINHADO_SETOR_TECNICO",
+      encaminhadoEm: c.encaminhadoEm?.toISOString() ?? c.createdAt.toISOString(),
+      devolucaoJustificativa: c.devolucaoJustificativa,
+      devolvidoEm: c.devolvidoEm?.toISOString() ?? null,
+      devolvidoPorSetorNome: c.devolvidoPorSetorNome,
+      unidadeResumo:
+        unidades.length === 0
+          ? "Inclusão Técnica"
+          : unidades.length === 1
+            ? unidades[0]
+            : `${unidades[0]} + ${unidades.length - 1} unid.`,
+      qtdDfds: dfdIds.length,
+      qtdItens: c.itensDfd.length + c.itensTecnicos.length,
+      valorTotal,
+      processoSeiSugerido: c.processoSEI,
+      itensDfdIds: c.itensDfd.map((i) => i.id),
+      bloqueadoReversao,
+    };
+  });
+
+  // Ordena pendentes colocando DEVOLVIDAS no topo para atenção imediata da PROAD
+  const demandasPendentes = [
+    ...demandasExistentes.filter((d) => d.statusEncaminhamento === "DEVOLVIDO_PROAD"),
+    ...demandasExistentes.filter((d) => d.statusEncaminhamento === "PENDENTE_ENCAMINHAMENTO"),
+    ...demandasPendentesNovas,
+  ];
+
+  const demandasEncaminhadas = demandasExistentes.filter(
     (d) => d.statusEncaminhamento === "ENCAMINHADO_SETOR_TECNICO",
   );
 
@@ -112,16 +207,16 @@ export default async function AdminEncaminhamentoPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight">
-              Encaminhamento de Demandas aos Setores Técnicos
+              Encaminhamento aos Setores Técnicos — PCA {pcaAno}
             </h1>
             <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-[#003366]">
-              Etapa Intermediária PROAD
+              Por Demanda Compilada do PCA
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Após aprovação no PCA, a PROAD confirma o envio de cada demanda para o Setor Técnico padrão da categoria ou altera o destino para comissões e setores específicos antes da consolidação e ETP.
+            Distribua cada <strong>demanda compilada do PCA</strong> (agrupada nos Blocos I/II ou individualizada no Bloco III) para o Setor Técnico competente — sem conflitos de DFDs multi-setor e sem duplicidades.
           </p>
         </div>
         <Link
@@ -134,8 +229,8 @@ export default async function AdminEncaminhamentoPage() {
       </div>
 
       <TabelaEncaminhamento
-        dfdsPendentes={dfdsPendentes}
-        dfdsEncaminhados={dfdsEncaminhados}
+        demandasPendentes={demandasPendentes}
+        demandasEncaminhadas={demandasEncaminhadas}
         setoresTecnicos={setoresOptions}
       />
     </div>

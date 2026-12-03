@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { SECOES_ETP } from "@/lib/etp-riscos";
 import { finalizarEtpAction, salvarEtpRascunhoAction } from "@/lib/actions/etp-riscos";
+import { habilitarImrOpcionalAction } from "@/lib/actions/consolidacao";
 
 interface EtpDados {
   id: string;
@@ -27,15 +28,19 @@ interface EtpDados {
 }
 
 export default function EtpForm({
+  consolidacaoId,
   etp,
   pdfHref,
   docxHref,
   imrHref,
+  mostrarBotaoImrOpcional = false,
 }: {
+  consolidacaoId?: string;
   etp: EtpDados;
   pdfHref: string;
   docxHref?: string;
   imrHref?: string;
+  mostrarBotaoImrOpcional?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
@@ -191,6 +196,28 @@ export default function EtpForm({
           >
             Acessar IMR da Contratação →
           </a>
+        )}
+        {!imrHref && mostrarBotaoImrOpcional && consolidacaoId && (
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() => {
+              setErro(null);
+              setMensagem(null);
+              startTransition(async () => {
+                try {
+                  await habilitarImrOpcionalAction(consolidacaoId);
+                  setMensagem("IMR (opcional) habilitado para esta contratação.");
+                } catch (e) {
+                  setErro(e instanceof Error ? e.message : "Erro ao habilitar IMR.");
+                }
+              });
+            }}
+            className="ml-auto rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-slate-500 hover:border-slate-400 hover:text-slate-700 disabled:opacity-60"
+            title="Para bens/materiais o IMR é opcional; clique se desejar incluí-lo."
+          >
+            + Incluir IMR (opcional)
+          </button>
         )}
       </div>
     </form>

@@ -6,6 +6,7 @@ export interface ItemConsolidadoPdf {
   valorUnit: number | null;
   quantidadeTotal: number;
   valorTotal: number;
+  demandantesTexto?: string;
 }
 
 export interface DemandaOrigemPdf {
@@ -30,6 +31,9 @@ export interface DfdConsolidadoParaPdf {
   pcaAno: number;
   setorTecnicoNome: string;
   categoriaNome: string;
+  tituloObjeto?: string;
+  codigosPncp?: string[];
+  observacoesTecnicas?: string | null;
   tipoContratacao: "NORMAL" | "ATA";
   responsavelNome: string;
   responsavelMatricula: string;

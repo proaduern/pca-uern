@@ -6,7 +6,9 @@ import { brl, formatarData } from "@/lib/formato";
 import {
   adicionarItemTecnicoAction,
   consolidarCategoriaAction,
+  devolverConsolidacaoProadAction,
   editarParametrosConsolidacaoAction,
+  habilitarImrOpcionalAction,
   salvarCodigoPcaCategoriaSetorAction,
   salvarCodigoPcaConsolidacaoSetorAction,
   substituirItemAction,
@@ -50,16 +52,20 @@ interface ItemCatalogoOpcao {
 
 interface ConsolidacaoHistorico {
   id: string;
+  tituloObjeto?: string;
   processoSEI: string;
   dataETP: string;
   prioridade: string;
   tipoContratacao: string;
   dataEsperadaConclusao: string;
   codigoPca: string | null;
+  codigosPncp?: string[];
   totalItens: number;
   statusEtp: "RASCUNHO" | "FINALIZADO" | null;
   statusRiscos: "RASCUNHO" | "FINALIZADO" | null;
   statusImr?: "RASCUNHO" | "FINALIZADO" | null;
+  imrHabilitadoManualmente?: boolean;
+  bloqueadoDevolucao?: boolean;
 }
 
 const STATUS_DOCUMENTO_LABEL: Record<"RASCUNHO" | "FINALIZADO", string> = {
@@ -80,6 +86,8 @@ function chaveItem(origem: string, id: string) {
 export default function PainelConsolidacao({
   categoriaId,
   categoriaNome,
+  categoriaTipo = "MATERIAL",
+  podeEditarPncp = false,
   codigoPcaPadrao = "",
   consolidarPorObjeto = false,
   fluxoContinuo,
@@ -93,6 +101,8 @@ export default function PainelConsolidacao({
 }: {
   categoriaId: string;
   categoriaNome: string;
+  categoriaTipo?: "MATERIAL" | "SERVICO";
+  podeEditarPncp?: boolean;
   codigoPcaPadrao?: string;
   consolidarPorObjeto?: boolean;
   fluxoContinuo: boolean;
@@ -110,6 +120,8 @@ export default function PainelConsolidacao({
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
   const [substituindo, setSubstituindo] = useState<ItemPendente | null>(null);
   const [editandoConsolidacao, setEditandoConsolidacao] = useState<ConsolidacaoHistorico | null>(null);
+  const [devolvendoConsolidacao, setDevolvendoConsolidacao] = useState<ConsolidacaoHistorico | null>(null);
+  const [justificativaDevolucao, setJustificativaDevolucao] = useState("");
   const [dataETP, setDataETP] = useState("");
   const [codigoPcaInput, setCodigoPcaInput] = useState(codigoPcaPadrao);
 
@@ -174,47 +186,62 @@ export default function PainelConsolidacao({
           {pcaAno && <p className="text-sm text-slate-500">PCA {pcaAno}</p>}
         </div>
 
-        {/* Card Editável do ID PNCP da Categoria */}
+        {/* Card do ID PNCP da Categoria (editável somente para PROAD/Admin; somente leitura para Setor Técnico) */}
         <div
           className={`rounded-xl border p-3 text-xs ${
-            semPncpNaCategoria
+            semPncpNaCategoria && !consolidarPorObjeto
               ? "border-amber-300 bg-amber-50/80 text-amber-950"
               : "border-emerald-200 bg-emerald-50/50 text-slate-800"
           }`}
         >
           <p className="mb-1 font-bold">
-            ID de Contratação no PNCP (Código PCA {pcaAno ?? ""}) — Editável:
+            ID de Contratação no PNCP (Código PCA {pcaAno ?? ""})
+            {podeEditarPncp ? " — Editável (PROAD)" : " — Somente leitura"}:
           </p>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={codigoPcaInput}
-              onChange={(e) => setCodigoPcaInput(e.target.value)}
-              placeholder={`Ex: 925543-3/${pcaAno ?? 2027}`}
-              disabled={isPending}
-              className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
-            />
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={() =>
-                executar(
-                  () => salvarCodigoPcaCategoriaSetorAction(categoriaId, codigoPcaInput),
-                  "ID do PNCP da categoria salvo com sucesso!",
-                )
-              }
-              className="rounded-lg bg-[#003366] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#002244] disabled:opacity-60"
-            >
-              Salvar ID PNCP
-            </button>
-          </div>
-          {semPncpNaCategoria ? (
-            <p className="mt-1 text-[11px] font-semibold text-amber-800">
-              ⚠️ Esta categoria ainda está sem ID do PNCP. É obrigatório incluir o ID do PNCP para concluir o PCA e emitir o DFD Consolidado / ETP.
-            </p>
+          {podeEditarPncp ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={codigoPcaInput}
+                onChange={(e) => setCodigoPcaInput(e.target.value)}
+                placeholder={`Ex: 925543-3/${pcaAno ?? 2027}`}
+                disabled={isPending}
+                className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+              />
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() =>
+                  executar(
+                    () => salvarCodigoPcaCategoriaSetorAction(categoriaId, codigoPcaInput),
+                    "ID do PNCP da categoria salvo com sucesso!",
+                  )
+                }
+                className="rounded-lg bg-[#003366] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#002244] disabled:opacity-60"
+              >
+                Salvar ID PNCP
+              </button>
+            </div>
           ) : (
-            <p className="mt-1 text-[11px] text-emerald-800">
-              ✓ ID do PNCP vinculado ({codigoPcaInput}). Você pode editá-lo acima caso necessário.
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {consolidarPorObjeto ? (
+                <span className="rounded-md bg-blue-50 px-2 py-1 text-[11px] font-medium text-[#003366]">
+                  IDs PNCP individualizados por demanda (ver tabela abaixo)
+                </span>
+              ) : codigoPcaInput.trim() ? (
+                <span className="rounded-md border border-emerald-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-emerald-800">
+                  {codigoPcaInput.trim()}
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold text-amber-800">
+                  Aguardando lançamento do ID PNCP pela PROAD
+                </span>
+              )}
+            </div>
+          )}
+          {podeEditarPncp && semPncpNaCategoria && !consolidarPorObjeto && (
+            <p className="mt-1 text-[11px] font-semibold text-amber-800">
+              ⚠️ Esta categoria ainda está sem ID do PNCP.
             </p>
           )}
         </div>
@@ -447,15 +474,20 @@ export default function PainelConsolidacao({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Código PCA / ID de Contratação PNCP (Obrigatório — Editável)
+                      Código PCA / ID de Contratação PNCP {podeEditarPncp ? "(Editável — PROAD)" : "(Somente leitura)"}
                     </label>
                     <input
                       name="codigoPca"
-                      required
+                      readOnly={!podeEditarPncp}
+                      required={podeEditarPncp}
                       value={codigoPcaInput}
-                      onChange={(e) => setCodigoPcaInput(e.target.value)}
-                      placeholder={`Ex: 925543-3/${pcaAno}`}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+                      onChange={(e) => {
+                        if (podeEditarPncp) setCodigoPcaInput(e.target.value);
+                      }}
+                      placeholder={podeEditarPncp ? `Ex: 925543-3/${pcaAno}` : "Definido pela PROAD"}
+                      className={`w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm ${
+                        podeEditarPncp ? "bg-white" : "bg-slate-100 text-slate-600 cursor-not-allowed"
+                      }`}
                     />
                   </div>
                   <div>
@@ -597,71 +629,133 @@ export default function PainelConsolidacao({
             <table className="w-full text-sm">
               <thead className="text-left text-slate-500">
                 <tr>
-                  <th className="py-1 pr-2 font-medium">Processo SEI</th>
+                  <th className="py-1 pr-2 font-medium">Demanda / Processo SEI</th>
                   <th className="py-1 pr-2 font-medium">Data ETP</th>
                   <th className="py-1 pr-2 font-medium">Prioridade</th>
                   <th className="py-1 pr-2 font-medium">Tipo</th>
                   <th className="py-1 pr-2 font-medium">Entrega Consolidada</th>
-                  <th className="py-1 pr-2 font-medium">Código PCA / ID PNCP (Editável)</th>
+                  <th className="py-1 pr-2 font-medium">
+                    ID(s) PNCP {podeEditarPncp ? "(PROAD)" : "(Somente leitura)"}
+                  </th>
                   <th className="py-1 pr-2 font-medium">Itens</th>
                   <th className="py-1 font-medium">Documentos &amp; Ajustes</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {historico.map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-1.5 pr-2 text-slate-900">{c.processoSEI}</td>
-                    <td className="py-1.5 pr-2 text-slate-600">{formatarData(c.dataETP)}</td>
-                    <td className="py-1.5 pr-2 text-slate-600">{PRIORIDADE_LABEL[c.prioridade]}</td>
-                    <td className="py-1.5 pr-2 text-slate-600">{TIPO_CONTRATACAO_LABEL[c.tipoContratacao]}</td>
-                    <td className="py-1.5 pr-2 text-slate-600">{formatarData(c.dataEsperadaConclusao)}</td>
-                    <td className="py-1.5 pr-2">
-                      <input
-                        type="text"
-                        defaultValue={c.codigoPca ?? ""}
-                        placeholder="Ex: 925543-3/2027"
-                        onBlur={(e) => {
-                          if (e.target.value.trim() !== (c.codigoPca ?? "").trim()) {
-                            executar(
-                              () => salvarCodigoPcaConsolidacaoSetorAction(c.id, e.target.value),
-                              "ID do PNCP da consolidação atualizado!",
-                            );
-                          }
-                        }}
-                        className="w-40 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs"
-                      />
-                    </td>
-                    <td className="py-1.5 pr-2 text-slate-600">{c.totalItens}</td>
-                    <td className="py-1.5 text-xs">
-                      <div className="flex flex-col gap-1">
-                        <a
-                          href={`/consolidacao/${categoriaId}/dfd/${c.id}/pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-semibold text-[#003366] underline hover:text-[#002244]"
-                        >
-                          📄 DFD Consolidado (PDF)
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => setEditandoConsolidacao(c)}
-                          className="text-left text-slate-600 underline hover:text-slate-900"
-                        >
-                          Ajustar Entrega / Prioridade
-                        </button>
-                        <Link href={`/consolidacao/${categoriaId}/etp/${c.id}`} className="text-slate-600 underline">
-                          ETP {c.statusEtp ? `(${STATUS_DOCUMENTO_LABEL[c.statusEtp]})` : "— elaborar"}
-                        </Link>
-                        <Link href={`/consolidacao/${categoriaId}/riscos/${c.id}`} className="text-slate-600 underline">
-                          Riscos {c.statusRiscos ? `(${STATUS_DOCUMENTO_LABEL[c.statusRiscos]})` : "— elaborar"}
-                        </Link>
-                        <Link href={`/consolidacao/${categoriaId}/imr/${c.id}`} className="text-slate-600 underline">
-                          IMR {c.statusImr ? `(${STATUS_DOCUMENTO_LABEL[c.statusImr]})` : "— elaborar"}
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {historico.map((c) => {
+                  const codigosList =
+                    c.codigosPncp && c.codigosPncp.length > 0
+                      ? c.codigosPncp
+                      : c.codigoPca
+                        ? c.codigoPca.split(/[,;]+/).map((s) => s.trim()).filter(Boolean)
+                        : [];
+                  const exibirImr =
+                    categoriaTipo === "SERVICO" ||
+                    c.statusImr !== null ||
+                    !!c.imrHabilitadoManualmente;
+
+                  return (
+                    <tr key={c.id}>
+                      <td className="py-1.5 pr-2 text-slate-900">
+                        <div className="font-semibold text-slate-900">
+                          {c.tituloObjeto || categoriaNome}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">{c.processoSEI}</div>
+                      </td>
+                      <td className="py-1.5 pr-2 text-slate-600">{formatarData(c.dataETP)}</td>
+                      <td className="py-1.5 pr-2 text-slate-600">{PRIORIDADE_LABEL[c.prioridade]}</td>
+                      <td className="py-1.5 pr-2 text-slate-600">{TIPO_CONTRATACAO_LABEL[c.tipoContratacao]}</td>
+                      <td className="py-1.5 pr-2 text-slate-600">{formatarData(c.dataEsperadaConclusao)}</td>
+                      <td className="py-1.5 pr-2">
+                        {podeEditarPncp ? (
+                          <input
+                            type="text"
+                            defaultValue={c.codigoPca ?? ""}
+                            placeholder="Ex: 925543-3/2027"
+                            onBlur={(e) => {
+                              if (e.target.value.trim() !== (c.codigoPca ?? "").trim()) {
+                                executar(
+                                  () => salvarCodigoPcaConsolidacaoSetorAction(c.id, e.target.value),
+                                  "ID do PNCP da consolidação atualizado!",
+                                );
+                              }
+                            }}
+                            className="w-44 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs"
+                          />
+                        ) : codigosList.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {codigosList.map((cod) => (
+                              <span
+                                key={cod}
+                                className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800"
+                              >
+                                {cod}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-amber-700">Sem ID PNCP</span>
+                        )}
+                      </td>
+                      <td className="py-1.5 pr-2 text-slate-600">{c.totalItens}</td>
+                      <td className="py-1.5 text-xs">
+                        <div className="flex flex-col gap-1">
+                          <Link
+                            href={`/consolidacao/${categoriaId}/dfd/${c.id}`}
+                            className="font-semibold text-[#003366] underline hover:text-[#002244]"
+                          >
+                            ✏️ Editar DFD Consolidado
+                          </Link>
+                          <a
+                            href={`/consolidacao/${categoriaId}/dfd/${c.id}/pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-slate-700 underline hover:text-slate-900"
+                          >
+                            📄 DFD Consolidado (PDF)
+                          </a>
+                          <Link href={`/consolidacao/${categoriaId}/etp/${c.id}`} className="text-slate-600 underline">
+                            ETP {c.statusEtp ? `(${STATUS_DOCUMENTO_LABEL[c.statusEtp]})` : "— elaborar"}
+                          </Link>
+                          <Link href={`/consolidacao/${categoriaId}/riscos/${c.id}`} className="text-slate-600 underline">
+                            Riscos {c.statusRiscos ? `(${STATUS_DOCUMENTO_LABEL[c.statusRiscos]})` : "— elaborar"}
+                          </Link>
+                          {exibirImr ? (
+                            <Link href={`/consolidacao/${categoriaId}/imr/${c.id}`} className="text-indigo-700 underline">
+                              IMR {c.statusImr ? `(${STATUS_DOCUMENTO_LABEL[c.statusImr]})` : "— elaborar"}
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() =>
+                                executar(
+                                  () => habilitarImrOpcionalAction(c.id),
+                                  "IMR (opcional) habilitado para esta demanda.",
+                                )
+                              }
+                              className="text-left text-[11px] text-slate-400 underline hover:text-slate-700"
+                            >
+                              + Incluir IMR (opcional)
+                            </button>
+                          )}
+                          {!c.bloqueadoDevolucao && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDevolvendoConsolidacao(c);
+                                setJustificativaDevolucao("");
+                              }}
+                              className="text-left text-[11px] text-red-600 underline hover:text-red-800"
+                            >
+                              ↩ Devolver à PROAD
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -739,6 +833,64 @@ export default function PainelConsolidacao({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {devolvendoConsolidacao && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setDevolvendoConsolidacao(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <h2 className="text-sm font-bold text-red-800">
+              Devolver Demanda à PROAD
+            </h2>
+            <p className="text-xs text-slate-600">
+              Demanda: <strong>{devolvendoConsolidacao.tituloObjeto || categoriaNome}</strong> (SEI{" "}
+              {devolvendoConsolidacao.processoSEI}). A demanda retornará para a fila de redistribuição da PROAD.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Justificativa da devolução (obrigatória)
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={justificativaDevolucao}
+                onChange={(e) => setJustificativaDevolucao(e.target.value)}
+                placeholder="Explique por que esta demanda não pertence à competência técnica deste setor..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setDevolvendoConsolidacao(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isPending || justificativaDevolucao.trim().length < 5}
+                onClick={() => {
+                  const id = devolvendoConsolidacao.id;
+                  const motivo = justificativaDevolucao;
+                  executar(async () => {
+                    await devolverConsolidacaoProadAction(id, motivo);
+                    setDevolvendoConsolidacao(null);
+                    setJustificativaDevolucao("");
+                  }, "Demanda devolvida à PROAD com justificativa registrada.");
+                }}
+                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isPending ? "Devolvendo..." : "Confirmar Devolução"}
+              </button>
+            </div>
           </div>
         </div>
       )}

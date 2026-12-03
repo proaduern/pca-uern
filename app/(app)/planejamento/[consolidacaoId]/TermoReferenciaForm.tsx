@@ -16,6 +16,15 @@ interface ItemPesquisaPulled {
   item: string;
   quantidade: number;
   valorUnitarioPesquisado: number;
+  demandantesTexto?: string;
+}
+
+interface ItemConsolidadoPulled {
+  nome: string;
+  quantidade: number;
+  valorUnitario: number | null;
+  valorTotal: number;
+  demandantesTexto: string;
 }
 
 interface DadosPesquisaPulled {
@@ -41,6 +50,7 @@ interface TrDados {
 export default function TermoReferenciaForm({
   etp,
   pesquisa,
+  itensConsolidados,
   tr,
   pdfHref,
   docxHref,
@@ -48,6 +58,7 @@ export default function TermoReferenciaForm({
 }: {
   etp: DadosEtpPulled;
   pesquisa: DadosPesquisaPulled;
+  itensConsolidados?: ItemConsolidadoPulled[];
   tr: TrDados;
   pdfHref: string;
   docxHref?: string;
@@ -116,6 +127,7 @@ export default function TermoReferenciaForm({
             <thead className="text-left text-slate-500">
               <tr>
                 <th className="py-1 pr-2 font-medium">Item</th>
+                <th className="py-1 pr-2 font-medium">Demandantes (Qtd.)</th>
                 <th className="py-1 pr-2 font-medium">Qtd.</th>
                 <th className="py-1 pr-2 font-medium">Valor unit. pesquisado</th>
                 <th className="py-1 font-medium">Total</th>
@@ -125,6 +137,7 @@ export default function TermoReferenciaForm({
               {pesquisa.itens.map((it, i) => (
                 <tr key={i}>
                   <td className="py-1.5 pr-2 text-slate-900">{it.item}</td>
+                  <td className="py-1.5 pr-2 text-xs text-slate-600">{it.demandantesTexto || "—"}</td>
                   <td className="py-1.5 pr-2 text-slate-600">{it.quantidade}</td>
                   <td className="py-1.5 pr-2 text-slate-600">{brl(it.valorUnitarioPesquisado)}</td>
                   <td className="py-1.5 text-slate-600">{brl(it.quantidade * it.valorUnitarioPesquisado)}</td>
@@ -133,7 +146,7 @@ export default function TermoReferenciaForm({
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-200 font-semibold text-slate-900">
-                <td className="py-1.5 pr-2" colSpan={3}>
+                <td className="py-1.5 pr-2" colSpan={4}>
                   Total estimado
                 </td>
                 <td className="py-1.5">{brl(totalPesquisa)}</td>
@@ -141,6 +154,35 @@ export default function TermoReferenciaForm({
             </tfoot>
           </table>
         </div>
+        {itensConsolidados && itensConsolidados.length > 0 && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Tabela Consolidada de Itens e Demandantes (ETP → TR)
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-left text-slate-500">
+                  <tr>
+                    <th className="py-1 pr-2 font-medium">Item Consolidado</th>
+                    <th className="py-1 pr-2 font-medium">Demandantes (Qtd.)</th>
+                    <th className="py-1 pr-2 text-right font-medium">Qtd. Compilada</th>
+                    <th className="py-1 text-right font-medium">Valor Estimado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {itensConsolidados.map((it, idx) => (
+                    <tr key={idx}>
+                      <td className="py-1.5 pr-2 font-medium text-slate-900">{it.nome}</td>
+                      <td className="py-1.5 pr-2 text-slate-700">{it.demandantesTexto}</td>
+                      <td className="py-1.5 pr-2 text-right font-semibold text-slate-800">{it.quantidade}</td>
+                      <td className="py-1.5 text-right text-slate-700">{brl(it.valorTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         <p className="mt-3 text-xs text-slate-500">
           Estas seções já foram elaboradas no ETP e na Pesquisa de Preços e não são editáveis aqui
           — o PDF do Termo de Referência as inclui automaticamente.

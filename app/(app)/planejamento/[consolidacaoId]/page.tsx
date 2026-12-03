@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
+import { agruparItensConsolidacao } from "@/lib/agrupar-itens-consolidacao";
 import IniciarDocumentoBotao from "../../IniciarDocumentoBotao";
 import { criarTermoReferenciaAction } from "@/lib/actions/termo-referencia";
 import TermoReferenciaForm from "./TermoReferenciaForm";
@@ -21,12 +22,34 @@ export default async function PlanejamentoDetalhePage({
       categoria: true,
       setorTecnico: true,
       planejamentoDesignado: true,
+      itensDfd: { include: { dfd: { include: { unidade: true } } } },
+      itensTecnicos: true,
       estudoTecnicoPreliminar: true,
       pesquisaDePrecos: { include: { itens: { orderBy: { ordem: "asc" } } } },
       termoReferencia: true,
     },
   });
   if (!consolidacao) notFound();
+
+  const itensAgrupados = agruparItensConsolidacao([
+    ...consolidacao.itensDfd.map((it) => ({
+      nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+      quantidade: it.quantidade != null ? Number(it.quantidade) : null,
+      valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: it.dfd?.unidade?.nome ?? "Demandante",
+    })),
+    ...consolidacao.itensTecnicos.map((it) => ({
+      nome: it.item,
+      quantidade: Number(it.quantidade),
+      valorUnit: Number(it.valorUnit),
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: consolidacao.setorTecnico.nome,
+    })),
+  ]);
+  const demandantesPorNome = new Map(
+    itensAgrupados.map((it) => [it.nome.trim().toLowerCase(), it.demandantesTexto]),
+  );
 
   const etp = consolidacao.estudoTecnicoPreliminar;
   const pesquisa = consolidacao.pesquisaDePrecos;
@@ -127,8 +150,16 @@ export default async function PlanejamentoDetalhePage({
               item: it.item,
               quantidade: Number(it.quantidade),
               valorUnitarioPesquisado: Number(it.valorUnitarioPesquisado),
+              demandantesTexto: demandantesPorNome.get(it.item.trim().toLowerCase()) ?? undefined,
             })),
           }}
+          itensConsolidados={itensAgrupados.map((it) => ({
+            nome: it.nome,
+            quantidade: it.quantidade,
+            valorUnitario: it.valorUnit,
+            valorTotal: it.valorTotal,
+            demandantesTexto: it.demandantesTexto,
+          }))}
           tr={{
             id: consolidacao.termoReferencia.id,
             requisitosContratacao: consolidacao.termoReferencia.requisitosContratacao,

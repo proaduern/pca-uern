@@ -17,9 +17,10 @@ import type { ResultadoAcao } from "./tipos";
 // ---------------------------------------------------------------------------
 
 /**
- * Publica o PCA no PNCP (por categoria ou por objeto conforme `consolidarPorObjeto`)
- * e encaminha automaticamente os pacotes de itens aprovados para a fila do
- * Subsistema de ETP e Mapa de Riscos do Setor Técnico competente (`setorTecnicoId`).
+ * Conclui o PCA (validando que todos os DFDs primários foram analisados e que todas as
+ * linhas compiladas nos 3 blocos possuem ID do PNCP lançado), sem disparar encaminhamento
+ * automático aos Setores Técnicos — o encaminhamento passa a ocorrer exclusivamente no
+ * menu "Encaminhamento aos Setores".
  */
 export async function publicarPcaEEncaminharParaEtpAction(formData: FormData): Promise<ResultadoAcao> {
   await exigirAdmin();
@@ -36,7 +37,7 @@ export async function publicarPcaEEncaminharParaEtpAction(formData: FormData): P
   });
   if (dfdsPendentesAprovacao > 0) {
     return {
-      erro: `Ainda existem ${dfdsPendentesAprovacao} DFD(s) primário(s) aguardando aprovação da PROAD no PCA ${ano}. Aprove ou reprove todos os DFDs antes de concluir o PCA e encaminhar aos Setores Técnicos.`,
+      erro: `Ainda existem ${dfdsPendentesAprovacao} DFD(s) primário(s) aguardando aprovação da PROAD no PCA ${ano}. Aprove ou reprove todos os DFDs antes de concluir o PCA.`,
     };
   }
 
@@ -54,7 +55,7 @@ export async function publicarPcaEEncaminharParaEtpAction(formData: FormData): P
   });
 
   if (todosItensPca.length === 0) {
-    return { erro: "Não há itens de DFDs aprovados neste PCA para concluir e encaminhar." };
+    return { erro: "Não há itens de DFDs aprovados neste PCA para concluir." };
   }
 
   // 3. Compila as linhas do PCA conforme as regras oficiais (3 Blocos) e valida se todas possuem ID do PNCP
@@ -87,48 +88,12 @@ export async function publicarPcaEEncaminharParaEtpAction(formData: FormData): P
   if (linhasSemPncp.length > 0) {
     const lista = linhasSemPncp.map((l) => l.objetoOuGrupoNome);
     return {
-      erro: `O PCA ${ano} só pode ser concluído e seguir para as demais fases (Setores Técnicos, DFD Consolidado, ETP, Mapa de Riscos e IMR) depois que TODOS os IDs do PNCP estiverem devidamente lançados na compilação do PCA. Faltam ${lista.length} linha(s) compilada(s) sem ID do PNCP: ${lista.slice(0, 8).join(", ")}${lista.length > 8 ? ` e mais ${lista.length - 8}...` : "."}`,
+      erro: `O PCA ${ano} só pode ser concluído depois que TODOS os IDs do PNCP estiverem devidamente lançados na compilação do PCA. Faltam ${lista.length} linha(s) compilada(s) sem ID do PNCP: ${lista.slice(0, 8).join(", ")}${lista.length > 8 ? ` e mais ${lista.length - 8}...` : "."}`,
     };
   }
 
-  const hoje = new Date();
-  const prazoConclusao = new Date(hoje.getTime() + 90 * 24 * 60 * 60 * 1000);
-  const setorPadrao = await prisma.setorTecnico.findFirst({ where: { ativo: true } });
-
-  const itensPorId = new Map(todosItensPca.map((it) => [it.id, it]));
-  let seq = 1;
-
-  for (const linha of linhasCompiladas) {
-    const idsPendentes = linha.itensDfdIds.filter((id) => !itensPorId.get(id)?.consolidacaoTecnicaId);
-    if (idsPendentes.length === 0) continue;
-
-    const setorId = linha.setorTecnicoId ?? setorPadrao?.id;
-    if (!setorId) continue;
-
-    const codigoSeq = String(seq++).padStart(3, "0");
-    const procSei = linha.processoSeiSugerido?.trim() || `04410001.000${codigoSeq}/${ano}-PCA`;
-
-    const novaConsolidacao = await prisma.consolidacaoTecnica.create({
-      data: {
-        categoriaId: linha.categoriaIdPrincipal,
-        setorTecnicoId: setorId,
-        pcaAno: ano,
-        processoSEI: procSei,
-        dataETP: hoje,
-        prioridade: "MEDIA",
-        tipoContratacao: "ATA",
-        dataEsperadaConclusao: prazoConclusao,
-        codigoPca: linha.codigoPncp || null,
-      },
-    });
-
-    await prisma.itemDfd.updateMany({
-      where: { id: { in: idsPendentes } },
-      data: { consolidacaoTecnicaId: novaConsolidacao.id },
-    });
-  }
-
-  // Marca o PCA como publicado/concluído e encaminhado ao Subsistema de ETP e Riscos
+  // Marca apenas o PCA como concluído — o encaminhamento aos Setores Técnicos
+  // é feito deliberadamente pela PROAD no menu "Encaminhamento aos Setores".
   await prisma.pca.update({
     where: { ano },
     data: {
@@ -138,6 +103,7 @@ export async function publicarPcaEEncaminharParaEtpAction(formData: FormData): P
   });
 
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/encaminhamento");
   revalidatePath("/consolidacao");
   revalidatePath("/");
   return {};

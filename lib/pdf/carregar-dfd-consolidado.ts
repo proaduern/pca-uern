@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
+import {
+  extrairCodigosPncpDistintos,
+  formatarQuantidade,
+  resolverTituloConsolidacao,
+} from "@/lib/agrupar-itens-consolidacao";
 import type {
   DfdConsolidadoParaPdf,
   ItemConsolidadoPdf,
@@ -102,8 +107,11 @@ export async function carregarDfdConsolidadoParaPdf(
     })),
   ];
 
-  // 2. Agrupar itens idênticos para a tabela consolidada (Seção 5)
-  const mapaConsolidado = new Map<string, ItemConsolidadoPdf>();
+  // 2. Agrupar itens idênticos para a tabela consolidada (Seção 5) com rastreabilidade dos demandantes (Unidade (qtd))
+  const mapaConsolidado = new Map<
+    string,
+    ItemConsolidadoPdf & { porUnidade: Map<string, number> }
+  >();
 
   for (const it of consolidacao.itensDfd) {
     const nome = (it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)").trim();
@@ -111,15 +119,18 @@ export async function carregarDfdConsolidadoParaPdf(
     const qtd = it.quantidade != null ? Number(it.quantidade) : 1;
     const vUnit = it.valorUnit != null ? Number(it.valorUnit) : null;
     const vTotal = Number(it.valorTotal);
+    const unid = it.dfd.unidade.nome;
 
     const existente = mapaConsolidado.get(chave);
     if (existente) {
       existente.quantidadeTotal += qtd;
       existente.valorTotal += vTotal;
+      existente.porUnidade.set(unid, (existente.porUnidade.get(unid) ?? 0) + qtd);
       if (existente.valorUnit == null && vUnit != null) {
         existente.valorUnit = vUnit;
       }
     } else {
+      const porUnidade = new Map<string, number>([[unid, qtd]]);
       mapaConsolidado.set(chave, {
         enquadramento: it.enquadramento,
         nome,
@@ -128,6 +139,7 @@ export async function carregarDfdConsolidadoParaPdf(
         valorUnit: vUnit,
         quantidadeTotal: qtd,
         valorTotal: vTotal,
+        porUnidade,
       });
     }
   }
@@ -138,12 +150,15 @@ export async function carregarDfdConsolidadoParaPdf(
     const qtd = Number(it.quantidade);
     const vUnit = Number(it.valorUnit);
     const vTotal = Number(it.valorTotal);
+    const unid = `${consolidacao.setorTecnico.nome} (Téc.)`;
 
     const existente = mapaConsolidado.get(chave);
     if (existente) {
       existente.quantidadeTotal += qtd;
       existente.valorTotal += vTotal;
+      existente.porUnidade.set(unid, (existente.porUnidade.get(unid) ?? 0) + qtd);
     } else {
+      const porUnidade = new Map<string, number>([[unid, qtd]]);
       mapaConsolidado.set(chave, {
         enquadramento: "GERAL",
         nome,
@@ -152,37 +167,83 @@ export async function carregarDfdConsolidadoParaPdf(
         valorUnit: vUnit,
         quantidadeTotal: qtd,
         valorTotal: vTotal,
+        porUnidade,
       });
     }
   }
 
-  const itensConsolidados = [...mapaConsolidado.values()];
+  const itensConsolidados: ItemConsolidadoPdf[] = [...mapaConsolidado.values()].map(
+    ({ porUnidade, ...rest }) => ({
+      ...rest,
+      demandantesTexto: [...porUnidade.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0], "pt-BR"))
+        .map(([u, q]) => `${u} (${formatarQuantidade(q)})`)
+        .join(", "),
+    }),
+  );
   const totalEstimadoGeral = itensConsolidados.reduce((acc, it) => acc + it.valorTotal, 0);
 
   const unidadeVinculada = consolidacao.setorTecnico.unidade;
   const etp = consolidacao.estudoTecnicoPreliminar;
 
+  const tituloObjeto = resolverTituloConsolidacao({
+    tituloObjeto: consolidacao.tituloObjeto,
+    categoriaNome: consolidacao.categoria.nome,
+    consolidarPorObjeto: consolidacao.categoria.consolidarPorObjeto,
+    itensDfd: consolidacao.itensDfd,
+  });
+  const codigosPncp = extrairCodigosPncpDistintos({
+    codigosPncp: consolidacao.codigosPncp,
+    codigoPca: consolidacao.codigoPca,
+    itensCodigos: consolidacao.itensDfd.map((i) => i.codigoPncpReferencia),
+    fallbackCategoria: consolidacao.categoria.consolidarPorObjeto
+      ? null
+      : consolidacao.categoria.codigoPcaPadrao,
+  });
+
   const responsavelNome =
+    consolidacao.dfdResponsavelNome?.trim() ||
     etp?.responsavelNome ||
     unidadeVinculada?.responsavelNome ||
     `Responsável Técnico — ${consolidacao.setorTecnico.nome}`;
   const responsavelMatricula =
-    etp?.responsavelMatricula || unidadeVinculada?.responsavelMatricula || "—";
+    consolidacao.dfdResponsavelMatricula?.trim() ||
+    etp?.responsavelMatricula ||
+    unidadeVinculada?.responsavelMatricula ||
+    "—";
   const responsavelEmail =
-    consolidacao.setorTecnico.email || unidadeVinculada?.email || "proad@uern.br";
-  const responsavelTelefone = unidadeVinculada?.responsavelTelefone || "—";
+    consolidacao.dfdResponsavelEmail?.trim() ||
+    consolidacao.setorTecnico.email ||
+    unidadeVinculada?.email ||
+    "proad@uern.br";
+  const responsavelTelefone =
+    consolidacao.dfdResponsavelTelefone?.trim() || unidadeVinculada?.responsavelTelefone || "—";
 
   const unidadesParticipantes = [
     ...new Set(consolidacao.itensDfd.map((i) => i.dfd.unidade.nome)),
   ];
 
-  const descricaoSumaria = `Consolidação institucional das demandas da categoria "${consolidacao.categoria.nome}", reunindo ${demandasOrigem.length} solicitação(ões) originárias de ${
-    unidadesParticipantes.length || 1
-  } unidade(s) demandante(s) da Fundação Universidade do Estado do Rio Grande do Norte (FUERN) para o Plano de Contratações Anual (PCA ${consolidacao.pcaAno}).`;
+  const descricaoSumaria =
+    consolidacao.dfdDescricaoSumaria?.trim() ||
+    `Consolidação institucional das demandas de "${tituloObjeto}", reunindo ${demandasOrigem.length} solicitação(ões) originárias de ${
+      unidadesParticipantes.length || 1
+    } unidade(s) demandante(s) da Fundação Universidade do Estado do Rio Grande do Norte (FUERN) para o Plano de Contratações Anual (PCA ${consolidacao.pcaAno}).`;
+
+  const tipificacao =
+    consolidacao.dfdTipificacao?.trim() ||
+    `Consolidação Institucional de Demandas (${
+      consolidacao.categoria.tipo === "MATERIAL" ? "Aquisição de Materiais / Bens" : "Prestação de Serviços"
+    })`;
+
+  const prioridadeJustificativa =
+    consolidacao.dfdPrioridadeJustificativa?.trim() ||
+    JUSTIFICATIVA_PRIORIDADE[consolidacao.prioridade] ||
+    "Prioridade técnica definida pelo Setor Técnico consolidador.";
 
   const justificativaConsolidacao =
+    consolidacao.dfdJustificativa?.trim() ||
     etp?.necessidadeContratacao ||
-    `A consolidação centralizada das demandas da categoria "${consolidacao.categoria.nome}" pelo Setor Técnico (${consolidacao.setorTecnico.nome}) visa assegurar padronização técnica, ganho de economia de escala, racionalização administrativa e eficiência nos procedimentos licitatórios da UERN, em estrita observância ao art. 12 e art. 18 da Lei Federal nº 14.133/2021. As justificativas individuais de cada unidade demandante encontram-se integralmente detalhadas no Anexo Analítico deste documento.`;
+    `A consolidação centralizada das demandas de "${tituloObjeto}" pelo Setor Técnico (${consolidacao.setorTecnico.nome}) visa assegurar padronização técnica, ganho de economia de escala, racionalização administrativa e eficiência nos procedimentos licitatórios da UERN, em estrita observância ao art. 12 e art. 18 da Lei Federal nº 14.133/2021. As justificativas individuais de cada unidade demandante encontram-se integralmente detalhadas no Anexo Analítico deste documento.`;
 
   return {
     dados: {
@@ -192,23 +253,22 @@ export async function carregarDfdConsolidadoParaPdf(
       pcaAno: consolidacao.pcaAno,
       setorTecnicoNome: consolidacao.setorTecnico.nome,
       categoriaNome: consolidacao.categoria.nome,
+      tituloObjeto,
+      codigosPncp,
+      observacoesTecnicas: consolidacao.dfdObservacoes,
       tipoContratacao: consolidacao.tipoContratacao,
       responsavelNome,
       responsavelMatricula,
       responsavelEmail,
       responsavelTelefone,
       descricaoSumaria,
-      tipificacao: `Consolidação Institucional de Demandas por Categoria (${
-        consolidacao.categoria.tipo === "MATERIAL" ? "Aquisição de Materiais / Bens" : "Prestação de Serviços"
-      })`,
+      tipificacao,
       prioridadeNivel: consolidacao.prioridade,
       prioridadeRotulo: ROTULOS_PRIORIDADE[consolidacao.prioridade] ?? consolidacao.prioridade,
-      prioridadeJustificativa:
-        JUSTIFICATIVA_PRIORIDADE[consolidacao.prioridade] ??
-        "Prioridade técnica definida pelo Setor Técnico consolidador.",
+      prioridadeJustificativa,
       justificativaConsolidacao,
       dataEntregaConsolidada: consolidacao.dataEsperadaConclusao,
-      dataEmissao: consolidacao.createdAt,
+      dataEmissao: consolidacao.dfdEditadoEm ?? consolidacao.createdAt,
       itensConsolidados,
       totalEstimadoGeral,
       demandasOrigem,

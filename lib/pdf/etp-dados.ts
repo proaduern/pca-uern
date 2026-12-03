@@ -3,6 +3,7 @@ export interface ItemEtpParaPdf {
   quantidade: number | null;
   valorUnit: number | null;
   valorTotal: number;
+  demandantesTexto?: string;
 }
 
 export interface EtpParaPdf {

@@ -2108,6 +2108,286 @@ export async function reverterEncaminhamentoDfdAction(
 }
 
 // ---------------------------------------------------------------------------
+// Encaminhamento por Demanda / Categoria Compilada do PCA (Blocos I, II e III)
+// ---------------------------------------------------------------------------
+
+export interface PayloadEncaminharDemandaCompilada {
+  pcaAno: number;
+  consolidacaoId?: string | null;
+  categoriaId: string;
+  tituloObjeto: string;
+  codigosPncp: string[];
+  processoSeiSugerido?: string | null;
+  itensDfdIds: string[];
+  setorTecnicoDestinoId: string;
+}
+
+async function executarEncaminhamentoDemandaCompilada(
+  payload: PayloadEncaminharDemandaCompilada,
+): Promise<{ erro?: string; consolidacaoId?: string }> {
+  const {
+    pcaAno,
+    consolidacaoId,
+    categoriaId,
+    tituloObjeto,
+    codigosPncp,
+    processoSeiSugerido,
+    itensDfdIds,
+    setorTecnicoDestinoId,
+  } = payload;
+
+  if (!setorTecnicoDestinoId) {
+    return { erro: "Selecione um Setor Técnico de destino." };
+  }
+
+  const setor = await prisma.setorTecnico.findUnique({
+    where: { id: setorTecnicoDestinoId },
+  });
+  if (!setor || !setor.ativo) {
+    return { erro: "Setor técnico de destino inválido ou inativo." };
+  }
+
+  const codigosLimpos = [...new Set(codigosPncp.map((c) => c.trim()).filter(Boolean))];
+  const codigoPcaTexto = codigosLimpos.length > 0 ? codigosLimpos.join(", ") : null;
+  const agora = new Date();
+
+  // Caso 1: Já existe ConsolidacaoTecnica (ex.: devolvida pelo setor ou reencaminhada) -> ATUALIZA sem duplicar!
+  if (consolidacaoId) {
+    const existente = await prisma.consolidacaoTecnica.findUnique({
+      where: { id: consolidacaoId },
+      select: { id: true, tituloObjeto: true, codigosPncp: true, codigoPca: true },
+    });
+    if (!existente) {
+      return { erro: "Demanda/consolidação não encontrada." };
+    }
+
+    const codigosUnidos = [
+      ...new Set([
+        ...(existente.codigosPncp ?? []),
+        ...(existente.codigoPca ? existente.codigoPca.split(/[,;]+/).map((s) => s.trim()) : []),
+        ...codigosLimpos,
+      ].filter(Boolean)),
+    ];
+
+    await prisma.consolidacaoTecnica.update({
+      where: { id: consolidacaoId },
+      data: {
+        setorTecnicoId: setorTecnicoDestinoId,
+        statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+        encaminhadoEm: agora,
+        devolucaoJustificativa: null,
+        devolvidoEm: null,
+        devolvidoPorSetorNome: null,
+        tituloObjeto: existente.tituloObjeto || tituloObjeto || null,
+        codigosPncp: codigosUnidos,
+        codigoPca: codigosUnidos.length > 0 ? codigosUnidos.join(", ") : existente.codigoPca,
+      },
+    });
+
+    if (itensDfdIds.length > 0) {
+      await prisma.itemDfd.updateMany({
+        where: { id: { in: itensDfdIds }, consolidacaoTecnicaId: null },
+        data: { consolidacaoTecnicaId: consolidacaoId },
+      });
+    }
+
+    return { consolidacaoId };
+  }
+
+  // Caso 2: Demanda compilada pendente (ainda sem ConsolidacaoTecnica)
+  if (itensDfdIds.length === 0) {
+    return { erro: "Nenhum item pendente encontrado para encaminhar nesta demanda." };
+  }
+
+  // Guarda de idempotência: busca itens que ainda não foram vinculados a nenhuma consolidação
+  const itensBanco = await prisma.itemDfd.findMany({
+    where: {
+      id: { in: itensDfdIds },
+      dfd: { status: "APROVADO", ano: pcaAno },
+    },
+    select: { id: true, dfdId: true, consolidacaoTecnicaId: true },
+  });
+
+  const idsSemConsolidacao = itensBanco
+    .filter((i) => !i.consolidacaoTecnicaId)
+    .map((i) => i.id);
+
+  // Se todos os itens já tiverem sido vinculados à mesma consolidação (ex.: duplo clique), apenas atualiza
+  if (idsSemConsolidacao.length === 0) {
+    const consExistentes = [
+      ...new Set(itensBanco.map((i) => i.consolidacaoTecnicaId).filter(Boolean) as string[]),
+    ];
+    if (consExistentes.length === 1) {
+      await prisma.consolidacaoTecnica.update({
+        where: { id: consExistentes[0] },
+        data: {
+          setorTecnicoId: setorTecnicoDestinoId,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+          encaminhadoEm: agora,
+          devolucaoJustificativa: null,
+          devolvidoEm: null,
+          devolvidoPorSetorNome: null,
+        },
+      });
+      return { consolidacaoId: consExistentes[0] };
+    }
+    return { erro: "Os itens desta demanda já foram encaminhados anteriormente. Atualize a página." };
+  }
+
+  const prazoConclusao = new Date(agora.getTime() + 90 * 24 * 60 * 60 * 1000);
+  const totalExistentesAno = await prisma.consolidacaoTecnica.count({
+    where: { pcaAno },
+  });
+  const seq = String(totalExistentesAno + 1).padStart(3, "0");
+  const procSei = processoSeiSugerido?.trim() || `04410001.000${seq}/${pcaAno}-PCA`;
+
+  const nova = await prisma.consolidacaoTecnica.create({
+    data: {
+      categoriaId,
+      setorTecnicoId: setorTecnicoDestinoId,
+      pcaAno,
+      processoSEI: procSei,
+      dataETP: agora,
+      prioridade: "MEDIA",
+      tipoContratacao: "ATA",
+      dataEsperadaConclusao: prazoConclusao,
+      codigoPca: codigoPcaTexto,
+      codigosPncp: codigosLimpos,
+      tituloObjeto: tituloObjeto.trim() || null,
+      statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+      encaminhadoEm: agora,
+    },
+  });
+
+  await prisma.itemDfd.updateMany({
+    where: { id: { in: idsSemConsolidacao } },
+    data: { consolidacaoTecnicaId: nova.id },
+  });
+
+  const dfdIdsAfetados = [...new Set(itensBanco.map((i) => i.dfdId))];
+  if (dfdIdsAfetados.length > 0) {
+    await prisma.dfd.updateMany({
+      where: {
+        id: { in: dfdIdsAfetados },
+        statusEncaminhamento: "PENDENTE_DISTRIBUICAO",
+      },
+      data: {
+        statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+        encaminhadoSetorEm: agora,
+      },
+    });
+  }
+
+  return { consolidacaoId: nova.id };
+}
+
+export async function encaminharDemandaCompiladaAction(
+  payload: PayloadEncaminharDemandaCompilada,
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  const res = await executarEncaminhamentoDemandaCompilada(payload);
+  if (res.erro) return { erro: res.erro };
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/admin/pca");
+  revalidatePath("/consolidacao");
+  revalidatePath("/etp-riscos");
+  return {};
+}
+
+export async function encaminharLoteDemandasCompiladasAction(
+  lista: PayloadEncaminharDemandaCompilada[],
+): Promise<ResultadoAcao & { totalEncaminhadas?: number }> {
+  await exigirAdmin();
+  if (!lista || lista.length === 0) {
+    return { erro: "Selecione ao menos uma demanda compilada para encaminhar." };
+  }
+
+  let total = 0;
+  for (const item of lista) {
+    const res = await executarEncaminhamentoDemandaCompilada(item);
+    if (!res.erro) total++;
+  }
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/admin/pca");
+  revalidatePath("/consolidacao");
+  revalidatePath("/etp-riscos");
+  return { totalEncaminhadas: total };
+}
+
+export async function redirecionarConsolidacaoSetorAction(
+  consolidacaoId: string,
+  novoSetorTecnicoId: string,
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  if (!consolidacaoId || !novoSetorTecnicoId) {
+    return { erro: "Consolidação e Setor Técnico são obrigatórios." };
+  }
+  const setor = await prisma.setorTecnico.findUnique({ where: { id: novoSetorTecnicoId } });
+  if (!setor || !setor.ativo) {
+    return { erro: "Setor técnico inválido ou inativo." };
+  }
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: {
+      setorTecnicoId: novoSetorTecnicoId,
+      statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+      encaminhadoEm: new Date(),
+      devolucaoJustificativa: null,
+      devolvidoEm: null,
+      devolvidoPorSetorNome: null,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/consolidacao");
+  revalidatePath("/etp-riscos");
+  return {};
+}
+
+export async function reverterEncaminhamentoConsolidacaoAction(
+  consolidacaoId: string,
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  const cons = await prisma.consolidacaoTecnica.findUnique({
+    where: { id: consolidacaoId },
+    include: {
+      estudoTecnicoPreliminar: { select: { status: true } },
+      _count: { select: { statusLicitacao: true, processosExecucao: true } },
+    },
+  });
+  if (!cons) return { erro: "Demanda/consolidação não encontrada." };
+
+  if (
+    cons.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+    cons._count.statusLicitacao > 0 ||
+    cons._count.processosExecucao > 0
+  ) {
+    return {
+      erro: "Não é possível reverter: esta demanda já possui ETP finalizado ou avançou para Licitação/Execução.",
+    };
+  }
+
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: {
+      statusEncaminhamento: "PENDENTE_ENCAMINHAMENTO",
+      encaminhadoEm: null,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/consolidacao");
+  revalidatePath("/etp-riscos");
+  return {};
+}
+
+// ---------------------------------------------------------------------------
 // Unidade de Execução (Fase 4)
 // ---------------------------------------------------------------------------
 

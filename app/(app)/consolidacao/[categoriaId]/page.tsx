@@ -2,6 +2,10 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
+import {
+  extrairCodigosPncpDistintos,
+  resolverTituloConsolidacao,
+} from "@/lib/agrupar-itens-consolidacao";
 import PainelConsolidacao from "./PainelConsolidacao";
 
 export default async function ConsolidacaoCategoriaPage({
@@ -16,14 +20,23 @@ export default async function ConsolidacaoCategoriaPage({
   const categoria = await prisma.categoria.findUnique({ where: { id: categoriaId } });
   if (!categoria) notFound();
   if (sessao.tipo === "SETOR_TECNICO" && categoria.setorTecnicoId !== sessao.id) {
-    const temEncaminhadas = await prisma.dfd.count({
-      where: {
-        setorTecnicoDestinoId: sessao.id,
-        statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
-        itens: { some: { categoriaId } },
-      },
-    });
-    if (temEncaminhadas === 0) {
+    const [temConsolidacao, temEncaminhadas] = await Promise.all([
+      prisma.consolidacaoTecnica.count({
+        where: {
+          categoriaId,
+          setorTecnicoId: sessao.id,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+        },
+      }),
+      prisma.dfd.count({
+        where: {
+          setorTecnicoDestinoId: sessao.id,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+          itens: { some: { categoriaId } },
+        },
+      }),
+    ]);
+    if (temConsolidacao === 0 && temEncaminhadas === 0) {
       notFound();
     }
   }
@@ -84,9 +97,26 @@ export default async function ConsolidacaoCategoriaPage({
       prisma.itemCatalogo.findMany({ where: { categoriaId, ativo: true }, orderBy: { item: "asc" } }),
       pcaAtivo
         ? prisma.consolidacaoTecnica.findMany({
-            where: { categoriaId, pcaAno: pcaAtivo.ano },
+            where: {
+              categoriaId,
+              pcaAno: pcaAtivo.ano,
+              ...(sessao.tipo === "SETOR_TECNICO"
+                ? {
+                    setorTecnicoId: sessao.id,
+                    statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+                  }
+                : {}),
+            },
             include: {
-              _count: { select: { itensDfd: true, itensTecnicos: true } },
+              itensDfd: {
+                select: {
+                  itemCatalogoNome: true,
+                  itemNomeLivre: true,
+                  codigoPncpReferencia: true,
+                  dfd: { select: { descricaoSumaria: true, unidade: { select: { nome: true } } } },
+                },
+              },
+              _count: { select: { itensDfd: true, itensTecnicos: true, statusLicitacao: true, processosExecucao: true } },
               estudoTecnicoPreliminar: { select: { status: true } },
               analiseRiscos: { select: { status: true } },
               instrumentoMedicaoResultado: { select: { status: true } },
@@ -179,6 +209,8 @@ export default async function ConsolidacaoCategoriaPage({
     <PainelConsolidacao
       categoriaId={categoriaId}
       categoriaNome={categoria.nome}
+      categoriaTipo={categoria.tipo}
+      podeEditarPncp={sessao.tipo === "ADMIN"}
       codigoPcaPadrao={categoria.codigoPcaPadrao ?? ""}
       consolidarPorObjeto={categoria.consolidarPorObjeto}
       fluxoContinuo={categoria.fluxoContinuo}
@@ -190,16 +222,33 @@ export default async function ConsolidacaoCategoriaPage({
       itensCatalogo={itensCatalogo.map((c) => ({ id: c.id, item: c.item, valor: Number(c.valor) }))}
       historico={historico.map((c) => ({
         id: c.id,
+        tituloObjeto: resolverTituloConsolidacao({
+          tituloObjeto: c.tituloObjeto,
+          categoriaNome: categoria.nome,
+          consolidarPorObjeto: categoria.consolidarPorObjeto,
+          itensDfd: c.itensDfd,
+        }),
         processoSEI: c.processoSEI,
         dataETP: c.dataETP.toISOString(),
         prioridade: c.prioridade,
         tipoContratacao: c.tipoContratacao,
         dataEsperadaConclusao: c.dataEsperadaConclusao.toISOString(),
         codigoPca: c.codigoPca,
+        codigosPncp: extrairCodigosPncpDistintos({
+          codigosPncp: c.codigosPncp,
+          codigoPca: c.codigoPca,
+          itensCodigos: c.itensDfd.map((i) => i.codigoPncpReferencia),
+          fallbackCategoria: categoria.consolidarPorObjeto ? null : categoria.codigoPcaPadrao,
+        }),
         totalItens: c._count.itensDfd + c._count.itensTecnicos,
         statusEtp: c.estudoTecnicoPreliminar?.status ?? null,
         statusRiscos: c.analiseRiscos?.status ?? null,
         statusImr: c.instrumentoMedicaoResultado?.status ?? null,
+        imrHabilitadoManualmente: c.imrHabilitadoManualmente,
+        bloqueadoDevolucao:
+          c.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+          c._count.statusLicitacao > 0 ||
+          c._count.processosExecucao > 0,
       }))}
     />
   );

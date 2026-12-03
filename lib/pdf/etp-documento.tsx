@@ -511,34 +511,38 @@ export function EtpDocumento({
             <View style={styles.sectionContentBox}>
               <View style={styles.tableContainer}>
                 <View style={styles.tableHeader}>
-                  <Text style={[styles.thCell, { width: "8%", textAlign: "center" }]}>Item</Text>
-                  <Text style={[styles.thCell, { width: "46%" }]}>Descrição do Item</Text>
-                  <Text style={[styles.thCell, { width: "12%", textAlign: "center" }]}>Qtde</Text>
-                  <Text style={[styles.thCell, { width: "17%", textAlign: "right" }]}>Valor unit.</Text>
-                  <Text style={[styles.thCell, { width: "17%", textAlign: "right", borderRightWidth: 0 }]}>
+                  <Text style={[styles.thCell, { width: "6%", textAlign: "center" }]}>Item</Text>
+                  <Text style={[styles.thCell, { width: "34%" }]}>Descrição do Item</Text>
+                  <Text style={[styles.thCell, { width: "26%" }]}>Demandantes (Qtd.)</Text>
+                  <Text style={[styles.thCell, { width: "10%", textAlign: "center" }]}>Qtde</Text>
+                  <Text style={[styles.thCell, { width: "12%", textAlign: "right" }]}>Valor unit.</Text>
+                  <Text style={[styles.thCell, { width: "12%", textAlign: "right", borderRightWidth: 0 }]}>
                     Valor total
                   </Text>
                 </View>
                 {etp.itens.map((it, idx) => (
                   <View key={idx} style={styles.tableRow}>
-                    <Text style={[styles.tdCell, { width: "8%", textAlign: "center" }]}>{idx + 1}</Text>
-                    <Text style={[styles.tdCell, { width: "46%" }]}>{it.nome}</Text>
-                    <Text style={[styles.tdCell, { width: "12%", textAlign: "center" }]}>
+                    <Text style={[styles.tdCell, { width: "6%", textAlign: "center" }]}>{idx + 1}</Text>
+                    <Text style={[styles.tdCell, { width: "34%" }]}>{it.nome}</Text>
+                    <Text style={[styles.tdCell, { width: "26%", fontSize: 6.8 }]}>
+                      {it.demandantesTexto || "—"}
+                    </Text>
+                    <Text style={[styles.tdCell, { width: "10%", textAlign: "center" }]}>
                       {it.quantidade != null ? String(it.quantidade) : "—"}
                     </Text>
-                    <Text style={[styles.tdCell, { width: "17%", textAlign: "right" }]}>
+                    <Text style={[styles.tdCell, { width: "12%", textAlign: "right" }]}>
                       {it.valorUnit != null ? brl(it.valorUnit) : "—"}
                     </Text>
-                    <Text style={[styles.tdCell, { width: "17%", textAlign: "right", borderRightWidth: 0 }]}>
+                    <Text style={[styles.tdCell, { width: "12%", textAlign: "right", borderRightWidth: 0 }]}>
                       {brl(it.valorTotal)}
                     </Text>
                   </View>
                 ))}
                 <View style={[styles.tableRow, { backgroundColor: "#F9FAFB" }]}>
-                  <Text style={[styles.tdCell, { width: "83%", fontWeight: "bold", textAlign: "right" }]}>
+                  <Text style={[styles.tdCell, { width: "88%", fontWeight: "bold", textAlign: "right" }]}>
                     Total Consolidado:
                   </Text>
-                  <Text style={[styles.tdCell, { width: "17%", fontWeight: "bold", textAlign: "right", borderRightWidth: 0 }]}>
+                  <Text style={[styles.tdCell, { width: "12%", fontWeight: "bold", textAlign: "right", borderRightWidth: 0 }]}>
                     {brl(total)}
                   </Text>
                 </View>

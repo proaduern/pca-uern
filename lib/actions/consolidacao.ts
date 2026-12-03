@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirSetorTecnico } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
 import { validarDataConclusao } from "@/lib/consolidacao";
+import { extrairCodigosPncpDistintos } from "@/lib/agrupar-itens-consolidacao";
 
 async function obterCategoriaDoSetorOuErro(
   categoriaId: string,
@@ -16,14 +17,23 @@ async function obterCategoriaDoSetorOuErro(
     throw new Error("Categoria não encontrada.");
   }
   if (!isAdmin && categoria.setorTecnicoId !== setorTecnicoId) {
-    const temEncaminhadas = await prisma.dfd.count({
-      where: {
-        setorTecnicoDestinoId: setorTecnicoId,
-        statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
-        itens: { some: { categoriaId } },
-      },
-    });
-    if (temEncaminhadas === 0) {
+    const [temConsolidacao, temEncaminhadas] = await Promise.all([
+      prisma.consolidacaoTecnica.count({
+        where: {
+          categoriaId,
+          setorTecnicoId,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+        },
+      }),
+      prisma.dfd.count({
+        where: {
+          setorTecnicoDestinoId: setorTecnicoId,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+          itens: { some: { categoriaId } },
+        },
+      }),
+    ]);
+    if (temConsolidacao === 0 && temEncaminhadas === 0) {
       throw new Error("Esta categoria não está atribuída ao seu setor técnico.");
     }
   }
@@ -148,7 +158,9 @@ export async function salvarCodigoPcaCategoriaSetorAction(
   codigo: string,
 ) {
   const sessao = await exigirSetorTecnico();
-  await obterCategoriaDoSetorOuErro(categoriaId, sessao.id, sessao.tipo === "ADMIN");
+  if (sessao.tipo !== "ADMIN") {
+    throw new Error("Apenas a PROAD (Admin) pode editar o ID de Contratação no PNCP.");
+  }
   const limpo = codigo.trim() || null;
 
   await prisma.categoria.update({
@@ -159,7 +171,7 @@ export async function salvarCodigoPcaCategoriaSetorAction(
   if (limpo) {
     await prisma.consolidacaoTecnica.updateMany({
       where: { categoriaId, OR: [{ codigoPca: null }, { codigoPca: "" }] },
-      data: { codigoPca: limpo },
+      data: { codigoPca: limpo, codigosPncp: [limpo] },
     });
   }
 
@@ -173,25 +185,21 @@ export async function salvarCodigoPcaConsolidacaoSetorAction(
   codigo: string,
 ) {
   const sessao = await exigirSetorTecnico();
+  if (sessao.tipo !== "ADMIN") {
+    throw new Error("Apenas a PROAD (Admin) pode editar o ID de Contratação no PNCP.");
+  }
   const cons = await prisma.consolidacaoTecnica.findUniqueOrThrow({
     where: { id: consolidacaoId },
   });
-  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
-    throw new Error("Você não tem permissão para editar esta consolidação.");
-  }
-  const limpo = codigo.trim() || null;
+  const codigos = extrairCodigosPncpDistintos({ codigoPca: codigo });
+  const limpo = codigos.length > 0 ? codigos.join(", ") : null;
   await prisma.consolidacaoTecnica.update({
     where: { id: consolidacaoId },
-    data: { codigoPca: limpo },
+    data: { codigoPca: limpo, codigosPncp: codigos },
   });
-  if (limpo) {
-    await prisma.categoria.update({
-      where: { id: cons.categoriaId },
-      data: { codigoPcaPadrao: limpo },
-    });
-  }
   revalidatePath(`/consolidacao/${cons.categoriaId}`);
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/encaminhamento");
 }
 
 export async function consolidarCategoriaAction(categoriaId: string, formData: FormData) {
@@ -255,7 +263,7 @@ export async function consolidarCategoriaAction(categoriaId: string, formData: F
   }
 
   const codigoPcaEfetivo =
-    codigoPcaForm ||
+    (sessao.tipo === "ADMIN" ? codigoPcaForm : "") ||
     itensDfd.find((i) => i.codigoPncpReferencia)?.codigoPncpReferencia?.trim() ||
     categoria.codigoPcaPadrao?.trim() ||
     null;
@@ -395,4 +403,361 @@ export async function editarParametrosConsolidacaoAction(
   });
 
   revalidatePath(`/consolidacao/${consolidacao.categoriaId}`);
+}
+
+/**
+ * Devolução justificada de uma demanda/consolidação pelo Setor Técnico à PROAD
+ * (ex.: encaminhada por engano ao setor). Retorna para a fila "Encaminhamento aos Setores".
+ */
+export async function devolverConsolidacaoProadAction(
+  consolidacaoId: string,
+  justificativa: string,
+) {
+  const sessao = await exigirSetorTecnico();
+  const motivo = justificativa.trim();
+  if (!motivo || motivo.length < 5) {
+    throw new Error("Informe a justificativa da devolução à PROAD (mínimo 5 caracteres).");
+  }
+
+  const cons = await prisma.consolidacaoTecnica.findUnique({
+    where: { id: consolidacaoId },
+    include: {
+      setorTecnico: { select: { nome: true } },
+      estudoTecnicoPreliminar: { select: { status: true } },
+      _count: { select: { statusLicitacao: true, processosExecucao: true } },
+    },
+  });
+  if (!cons) throw new Error("Demanda/consolidação não encontrada.");
+  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
+    throw new Error("Você não tem permissão para devolver esta demanda.");
+  }
+  if (
+    cons.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+    cons._count.statusLicitacao > 0 ||
+    cons._count.processosExecucao > 0
+  ) {
+    throw new Error(
+      "Não é possível devolver: esta demanda já possui ETP finalizado ou avançou para Licitação/Execução.",
+    );
+  }
+
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: {
+      statusEncaminhamento: "DEVOLVIDO_PROAD",
+      devolucaoJustificativa: motivo,
+      devolvidoEm: new Date(),
+      devolvidoPorSetorNome: cons.setorTecnico.nome,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
+  revalidatePath(`/consolidacao/${cons.categoriaId}`);
+  revalidatePath("/admin/encaminhamento");
+}
+
+/**
+ * Faculdade do Setor Técnico: Agrupar/juntar 2 ou mais demandas separadas do PCA em uma
+ * única consolidação/licitação, preservando TODOS os IDs PNCP distintos envolvidos.
+ */
+export async function agruparConsolidacoesAction(
+  consolidacaoIds: string[],
+  novoTitulo?: string,
+) {
+  const sessao = await exigirSetorTecnico();
+  const idsUnicos = [...new Set(consolidacaoIds.filter(Boolean))];
+  if (idsUnicos.length < 2) {
+    throw new Error("Selecione ao menos 2 demandas para agrupar em uma única licitação.");
+  }
+
+  const lista = await prisma.consolidacaoTecnica.findMany({
+    where: { id: { in: idsUnicos } },
+    include: {
+      categoria: true,
+      itensDfd: { include: { dfd: true } },
+      itensTecnicos: true,
+      estudoTecnicoPreliminar: { select: { id: true, status: true } },
+      _count: { select: { statusLicitacao: true, processosExecucao: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (lista.length !== idsUnicos.length) {
+    throw new Error("Alguma demanda selecionada não foi encontrada.");
+  }
+
+  const pcaAnos = new Set(lista.map((c) => c.pcaAno));
+  if (pcaAnos.size > 1) {
+    throw new Error("Só é possível agrupar demandas do mesmo ano de PCA.");
+  }
+
+  for (const c of lista) {
+    if (sessao.tipo !== "ADMIN" && c.setorTecnicoId !== sessao.id) {
+      throw new Error("Você só pode agrupar demandas atribuídas ao seu próprio Setor Técnico.");
+    }
+    if (
+      c.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+      c._count.statusLicitacao > 0 ||
+      c._count.processosExecucao > 0
+    ) {
+      throw new Error(
+        `A demanda "${c.tituloObjeto || c.categoria.nome}" já possui ETP finalizado ou avançou para Licitação/Execução e não pode ser reagrupada.`,
+      );
+    }
+  }
+
+  const principal = lista[0];
+  const secundarias = lista.slice(1);
+  const secundariasIds = secundarias.map((c) => c.id);
+
+  // Une todos os IDs PNCP distintos de todas as demandas agrupadas (sem perder nenhum!)
+  const todosCodigosPncp = extrairCodigosPncpDistintos({
+    codigosPncp: lista.flatMap((c) => c.codigosPncp ?? []),
+    codigoPca: lista.map((c) => c.codigoPca).filter(Boolean).join(", "),
+    itensCodigos: lista.flatMap((c) => c.itensDfd.map((i) => i.codigoPncpReferencia)),
+    fallbackCategoria: null,
+  });
+
+  const tituloCombinado =
+    novoTitulo?.trim() ||
+    `${principal.tituloObjeto || principal.categoria.nome} (+ ${secundarias.length} demanda${secundarias.length > 1 ? "s" : ""} agrupada${secundarias.length > 1 ? "s" : ""})`;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.itemDfd.updateMany({
+      where: { consolidacaoTecnicaId: { in: secundariasIds } },
+      data: { consolidacaoTecnicaId: principal.id },
+    });
+    await tx.itemTecnico.updateMany({
+      where: { consolidacaoTecnicaId: { in: secundariasIds } },
+      data: { consolidacaoTecnicaId: principal.id },
+    });
+    // Limpa ItemEtp pré-gerado para que seja recompilado com todos os itens agrupados
+    await tx.itemEtp.deleteMany({
+      where: { consolidacaoTecnicaId: { in: idsUnicos } },
+    });
+    await tx.consolidacaoTecnica.update({
+      where: { id: principal.id },
+      data: {
+        tituloObjeto: tituloCombinado,
+        codigosPncp: todosCodigosPncp,
+        codigoPca: todosCodigosPncp.length > 0 ? todosCodigosPncp.join(", ") : principal.codigoPca,
+      },
+    });
+    await tx.consolidacaoTecnica.deleteMany({
+      where: { id: { in: secundariasIds } },
+    });
+  });
+
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/admin/pca");
+  for (const catId of new Set(lista.map((c) => c.categoriaId))) {
+    revalidatePath(`/consolidacao/${catId}`);
+  }
+}
+
+/**
+ * Faculdade do Setor Técnico: Separar/desmembrar parte dos itens de uma consolidação
+ * em uma nova demanda/processo distinto (preservando rastreabilidade dos IDs PNCP).
+ */
+export async function separarItensConsolidacaoAction(
+  consolidacaoId: string,
+  itemDfdIds: string[],
+  itemTecnicoIds: string[],
+  novoTitulo?: string,
+) {
+  const sessao = await exigirSetorTecnico();
+  const dfdSet = new Set(itemDfdIds.filter(Boolean));
+  const tecSet = new Set(itemTecnicoIds.filter(Boolean));
+  if (dfdSet.size === 0 && tecSet.size === 0) {
+    throw new Error("Selecione ao menos um item para separar em uma nova demanda.");
+  }
+
+  const cons = await prisma.consolidacaoTecnica.findUnique({
+    where: { id: consolidacaoId },
+    include: {
+      categoria: true,
+      itensDfd: true,
+      itensTecnicos: true,
+      estudoTecnicoPreliminar: { select: { status: true } },
+      _count: { select: { statusLicitacao: true, processosExecucao: true } },
+    },
+  });
+  if (!cons) throw new Error("Consolidação não encontrada.");
+  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
+    throw new Error("Você não tem permissão para desmembrar esta demanda.");
+  }
+  if (
+    cons.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+    cons._count.statusLicitacao > 0 ||
+    cons._count.processosExecucao > 0
+  ) {
+    throw new Error(
+      "Não é possível desmembrar: esta demanda já possui ETP finalizado ou avançou para Licitação/Execução.",
+    );
+  }
+
+  const totalOrig = cons.itensDfd.length + cons.itensTecnicos.length;
+  const moverDfd = cons.itensDfd.filter((i) => dfdSet.has(i.id));
+  const moverTec = cons.itensTecnicos.filter((i) => tecSet.has(i.id));
+  const totalMover = moverDfd.length + moverTec.length;
+
+  if (totalMover === 0 || totalMover >= totalOrig) {
+    throw new Error(
+      "Para desmembrar, selecione ao menos 1 item e deixe pelo menos 1 item na demanda original.",
+    );
+  }
+
+  const ficarDfd = cons.itensDfd.filter((i) => !dfdSet.has(i.id));
+  const codigosMover = extrairCodigosPncpDistintos({
+    itensCodigos: moverDfd.map((i) => i.codigoPncpReferencia),
+    codigosPncp: moverDfd.some((i) => i.codigoPncpReferencia) ? [] : cons.codigosPncp,
+    codigoPca: moverDfd.some((i) => i.codigoPncpReferencia) ? null : cons.codigoPca,
+  });
+  const codigosFicar = extrairCodigosPncpDistintos({
+    itensCodigos: ficarDfd.map((i) => i.codigoPncpReferencia),
+    codigosPncp: ficarDfd.some((i) => i.codigoPncpReferencia) ? [] : cons.codigosPncp,
+    codigoPca: ficarDfd.some((i) => i.codigoPncpReferencia) ? null : cons.codigoPca,
+  });
+
+  const categoriaNova = moverDfd[0]?.categoriaId || moverTec[0]?.categoriaId || cons.categoriaId;
+  const tituloNovo =
+    novoTitulo?.trim() || `${cons.tituloObjeto || cons.categoria.nome} (Desmembramento)`;
+
+  await prisma.$transaction(async (tx) => {
+    const nova = await tx.consolidacaoTecnica.create({
+      data: {
+        categoriaId: categoriaNova,
+        setorTecnicoId: cons.setorTecnicoId,
+        pcaAno: cons.pcaAno,
+        processoSEI: `${cons.processoSEI}-B`,
+        dataETP: cons.dataETP,
+        prioridade: cons.prioridade,
+        tipoContratacao: cons.tipoContratacao,
+        dataEsperadaConclusao: cons.dataEsperadaConclusao,
+        codigoPca: codigosMover.length > 0 ? codigosMover.join(", ") : cons.codigoPca,
+        codigosPncp: codigosMover,
+        tituloObjeto: tituloNovo,
+        statusEncaminhamento: cons.statusEncaminhamento,
+        encaminhadoEm: cons.encaminhadoEm ?? new Date(),
+      },
+    });
+
+    if (moverDfd.length > 0) {
+      await tx.itemDfd.updateMany({
+        where: { id: { in: moverDfd.map((i) => i.id) } },
+        data: { consolidacaoTecnicaId: nova.id },
+      });
+    }
+    if (moverTec.length > 0) {
+      await tx.itemTecnico.updateMany({
+        where: { id: { in: moverTec.map((i) => i.id) } },
+        data: { consolidacaoTecnicaId: nova.id },
+      });
+    }
+
+    await tx.consolidacaoTecnica.update({
+      where: { id: cons.id },
+      data: {
+        codigosPncp: codigosFicar,
+        codigoPca: codigosFicar.length > 0 ? codigosFicar.join(", ") : cons.codigoPca,
+      },
+    });
+
+    await tx.itemEtp.deleteMany({
+      where: { consolidacaoTecnicaId: cons.id },
+    });
+  });
+
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
+  revalidatePath(`/consolidacao/${cons.categoriaId}`);
+  revalidatePath(`/consolidacao/${categoriaNova}`);
+  revalidatePath("/admin/encaminhamento");
+}
+
+/**
+ * Habilita opcionalmente o IMR para consolidações de Bens/Materiais quando o Setor Técnico
+ * clicar no botão discreto "Incluir IMR (opcional)".
+ */
+export async function habilitarImrOpcionalAction(consolidacaoId: string) {
+  const sessao = await exigirSetorTecnico();
+  const cons = await prisma.consolidacaoTecnica.findUnique({ where: { id: consolidacaoId } });
+  if (!cons) throw new Error("Consolidação não encontrada.");
+  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
+    throw new Error("Sem permissão para alterar esta consolidação.");
+  }
+
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: { imrHabilitadoManualmente: true },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
+  revalidatePath(`/consolidacao/${cons.categoriaId}`);
+  revalidatePath(`/consolidacao/${cons.categoriaId}/etp/${consolidacaoId}`);
+}
+
+/**
+ * Salva as edições completas do DFD Consolidado (antes de gerar o PDF).
+ * O ID PNCP permanece somente leitura para o Setor Técnico.
+ */
+export async function salvarDfdConsolidadoAction(
+  consolidacaoId: string,
+  formData: FormData,
+) {
+  const sessao = await exigirSetorTecnico();
+  const cons = await prisma.consolidacaoTecnica.findUnique({ where: { id: consolidacaoId } });
+  if (!cons) throw new Error("Consolidação não encontrada.");
+  if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
+    throw new Error("Você não tem permissão para editar este DFD Consolidado.");
+  }
+
+  const str = (k: string) => String(formData.get(k) ?? "").trim();
+  const processoSEI = str("processoSEI");
+  const prioridade = str("prioridade") as "ALTA" | "MEDIA" | "BAIXA";
+  const tipoContratacao = str("tipoContratacao") as "NORMAL" | "ATA";
+  const dataETP = str("dataETP");
+  const dataEsperadaConclusao = str("dataEsperadaConclusao");
+
+  if (!processoSEI) throw new Error("Informe o número do Processo SEI.");
+  if (!["ALTA", "MEDIA", "BAIXA"].includes(prioridade)) {
+    throw new Error("Selecione um nível de prioridade válido.");
+  }
+  if (!["NORMAL", "ATA"].includes(tipoContratacao)) {
+    throw new Error("Selecione o tipo de contratação.");
+  }
+  if (!dataETP || !dataEsperadaConclusao) {
+    throw new Error("Informe as datas do ETP e de entrega consolidada.");
+  }
+
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: {
+      tituloObjeto: str("tituloObjeto") || cons.tituloObjeto,
+      processoSEI,
+      prioridade,
+      tipoContratacao,
+      dataETP: new Date(dataETP),
+      dataEsperadaConclusao: new Date(dataEsperadaConclusao),
+      dfdDescricaoSumaria: str("dfdDescricaoSumaria") || null,
+      dfdTipificacao: str("dfdTipificacao") || null,
+      dfdJustificativa: str("dfdJustificativa") || null,
+      dfdPrioridadeJustificativa: str("dfdPrioridadeJustificativa") || null,
+      dfdResponsavelNome: str("dfdResponsavelNome") || null,
+      dfdResponsavelMatricula: str("dfdResponsavelMatricula") || null,
+      dfdResponsavelEmail: str("dfdResponsavelEmail") || null,
+      dfdResponsavelTelefone: str("dfdResponsavelTelefone") || null,
+      dfdObservacoes: str("dfdObservacoes") || null,
+      dfdEditadoEm: new Date(),
+    },
+  });
+
+  revalidatePath(`/consolidacao/${cons.categoriaId}`);
+  revalidatePath(`/consolidacao/${cons.categoriaId}/dfd/${consolidacaoId}`);
+  revalidatePath("/");
+  revalidatePath("/etp-riscos");
 }

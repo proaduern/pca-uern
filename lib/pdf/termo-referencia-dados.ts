@@ -7,6 +7,7 @@ export interface ItemTrParaPdf {
   valorTotal: number;
   divisivel?: boolean;
   tipoCota?: "EXCLUSIVA_ME_EPP" | "COTA_RESERVADA_ME_EPP" | "AMPLA_CONCORRENCIA";
+  demandantesTexto?: string;
 }
 
 export interface ItemPesquisaTrParaPdf {

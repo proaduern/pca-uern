@@ -861,6 +861,33 @@ model ConsolidacaoTecnica {
   // para todas as consolidações do ano antes de poder concluir o PCA.
   codigoPca String?
 
+  // Múltiplos IDs PNCP quando o Setor Técnico agrupa demandas separadas do PCA,
+  // e título fiel ao objeto/demanda compilada no PCA (Blocos I, II e III).
+  codigosPncp  String[] @default([])
+  tituloObjeto String?
+
+  // Controle de encaminhamento pela PROAD e devolução justificada pelo Setor Técnico
+  statusEncaminhamento  String    @default("ENCAMINHADO_SETOR_TECNICO") // PENDENTE_ENCAMINHAMENTO | ENCAMINHADO_SETOR_TECNICO | DEVOLVIDO_PROAD
+  encaminhadoEm         DateTime?
+  devolucaoJustificativa String?
+  devolvidoEm           DateTime?
+  devolvidoPorSetorNome String?
+
+  // Campos editáveis do DFD Consolidado (antes da geração do PDF)
+  dfdDescricaoSumaria        String?
+  dfdTipificacao             String?
+  dfdJustificativa           String?
+  dfdPrioridadeJustificativa String?
+  dfdResponsavelNome         String?
+  dfdResponsavelMatricula    String?
+  dfdResponsavelEmail        String?
+  dfdResponsavelTelefone     String?
+  dfdObservacoes             String?
+  dfdEditadoEm               DateTime?
+
+  // Regra do IMR: padrão para Serviços; para Bens/Materiais só exibe se habilitado opcionalmente
+  imrHabilitadoManualmente Boolean @default(false)
+
   createdAt DateTime @default(now())
 
   itensDfd      ItemDfd[]

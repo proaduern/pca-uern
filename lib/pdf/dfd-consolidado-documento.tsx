@@ -208,42 +208,44 @@ function renderTabelaConsolidada(itens: ItemConsolidadoPdf[], startIdx = 1) {
   return (
     <View style={styles.itemsTableContainer}>
       <View style={styles.itemsTableHeader}>
-        <Text style={[styles.thCell, { width: "8%" }, styles.textCenter]}>Item</Text>
-        <Text style={[styles.thCell, { width: "42%" }]}>Categoria / Descrição do Item Consolidado</Text>
-        <Text style={[styles.thCell, { width: "8%" }, styles.textCenter]}>Und</Text>
-        <Text style={[styles.thCell, { width: "14%" }, styles.textRight]}>Valor unit. est.</Text>
-        <Text style={[styles.thCell, { width: "12%" }, styles.textCenter]}>Qtde Total</Text>
-        <Text style={[styles.thCell, { width: "16%" }, styles.textRight, styles.noBorderRight]}>
+        <Text style={[styles.thCell, { width: "6%" }, styles.textCenter]}>Item</Text>
+        <Text style={[styles.thCell, { width: "33%" }]}>Descrição do Item Consolidado</Text>
+        <Text style={[styles.thCell, { width: "25%" }]}>Demandantes (Qtd.)</Text>
+        <Text style={[styles.thCell, { width: "11%" }, styles.textRight]}>Valor unit.</Text>
+        <Text style={[styles.thCell, { width: "10%" }, styles.textCenter]}>Qtde</Text>
+        <Text style={[styles.thCell, { width: "15%" }, styles.textRight, styles.noBorderRight]}>
           Valor total
         </Text>
       </View>
       {itens.map((it, idx) => (
         <View key={idx} style={styles.itemsTableRow}>
-          <Text style={[styles.tdCell, { width: "8%" }, styles.textCenter]}>{startIdx + idx}</Text>
-          <Text style={[styles.tdCell, { width: "42%" }]}>
+          <Text style={[styles.tdCell, { width: "6%" }, styles.textCenter]}>{startIdx + idx}</Text>
+          <Text style={[styles.tdCell, { width: "33%" }]}>
             {it.categoriaNome ? `${it.categoriaNome} — ` : ""}
             {it.nome}
           </Text>
-          <Text style={[styles.tdCell, { width: "8%" }, styles.textCenter]}>{it.und}</Text>
-          <Text style={[styles.tdCell, { width: "14%" }, styles.textRight]}>
+          <Text style={[styles.tdCell, { width: "25%" }]}>
+            {it.demandantesTexto || "—"}
+          </Text>
+          <Text style={[styles.tdCell, { width: "11%" }, styles.textRight]}>
             {it.valorUnit != null ? brl(it.valorUnit) : "—"}
           </Text>
-          <Text style={[styles.tdCell, { width: "12%" }, styles.textCenter, styles.labelBold]}>
+          <Text style={[styles.tdCell, { width: "10%" }, styles.textCenter, styles.labelBold]}>
             {it.quantidadeTotal}
           </Text>
-          <Text style={[styles.tdCell, { width: "16%" }, styles.textRight, styles.noBorderRight]}>
+          <Text style={[styles.tdCell, { width: "15%" }, styles.textRight, styles.noBorderRight]}>
             {brl(it.valorTotal)}
           </Text>
         </View>
       ))}
       <View style={styles.subTotalRow}>
-        <Text style={[styles.tdCell, { width: "84%" }, styles.labelBold, styles.textRight]}>
+        <Text style={[styles.tdCell, { width: "85%" }, styles.labelBold, styles.textRight]}>
           Subtotal Consolidado:
         </Text>
         <Text
           style={[
             styles.tdCell,
-            { width: "16%" },
+            { width: "15%" },
             styles.labelBold,
             styles.textRight,
             styles.noBorderRight,
@@ -305,14 +307,17 @@ export function DfdConsolidadoDocumento({
           <View style={styles.tableRow}>
             <View style={[styles.cellCol, styles.cellBorderRight, { width: "55%" }]}>
               <Text>
-                <Text style={styles.labelBold}>Categoria Consolidada: </Text>
-                {dados.categoriaNome}
+                <Text style={styles.labelBold}>Demanda / Categoria Consolidada: </Text>
+                {dados.tituloObjeto || dados.categoriaNome}
               </Text>
             </View>
             <View style={[styles.cellCol, { width: "45%" }]}>
               <Text>
-                <Text style={styles.labelBold}>Plano de Contratações Anual: </Text>
+                <Text style={styles.labelBold}>PCA / ID(s) PNCP: </Text>
                 PCA {dados.pcaAno}
+                {dados.codigosPncp && dados.codigosPncp.length > 0
+                  ? ` — ${dados.codigosPncp.join(", ")}`
+                  : ""}
               </Text>
             </View>
           </View>
@@ -463,6 +468,14 @@ export function DfdConsolidadoDocumento({
               <Text style={{ fontSize: 8.5 }}>[ ] Renovação Contratual</Text>
               <Text style={{ fontSize: 8.5 }}>[ ] Fluxo Contínuo</Text>
             </View>
+            {dados.observacoesTecnicas && dados.observacoesTecnicas.trim().length > 0 && (
+              <View style={{ marginTop: 4, borderTopWidth: 0.5, borderTopColor: BORDER_COLOR, paddingTop: 4 }}>
+                <Text style={[styles.sectionParagraph, styles.labelBold]}>
+                  Observações / Adequações Técnicas:
+                </Text>
+                <Text style={styles.sectionParagraph}>{dados.observacoesTecnicas}</Text>
+              </View>
+            )}
           </View>
         </View>
 

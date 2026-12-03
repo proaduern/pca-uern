@@ -1,112 +1,159 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
+import {
+  extrairCodigosPncpDistintos,
+  resolverTituloConsolidacao,
+} from "@/lib/agrupar-itens-consolidacao";
+import SetorTecnicoDemandasClient, {
+  type DemandaSetorTecnicoRow,
+} from "./SetorTecnicoDemandasClient";
 
 export default async function SetorTecnicoHomePage({
   setorTecnicoId,
 }: {
   setorTecnicoId: string | null;
 }) {
-  const [contextoPca, categorias] = await Promise.all([
-    setorTecnicoId
-      ? resolverPcaEmAtuacao({ id: setorTecnicoId, tipo: "SETOR_TECNICO" })
-      : prisma.pca
-          .findFirst({ where: { ativo: true }, orderBy: { ano: "desc" } })
-          .then((pca) => (pca ? ({ status: "resolvido" as const, pca, totalAtivos: 1 }) : ({ status: "nenhum" as const }))),
-    prisma.categoria.findMany({
-      where: setorTecnicoId
-        ? {
-            OR: [
-              { setorTecnicoId },
-              {
-                itensDfd: {
-                  some: {
-                    dfd: {
-                      status: "APROVADO",
-                      statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
-                      setorTecnicoDestinoId: setorTecnicoId,
-                    },
-                  },
-                },
-              },
-            ],
-          }
-        : { ativa: true },
-      include: { setorTecnico: { select: { nome: true } } },
-      orderBy: { nome: "asc" },
-    }),
-  ]);
+  const contextoPca = setorTecnicoId
+    ? await resolverPcaEmAtuacao({ id: setorTecnicoId, tipo: "SETOR_TECNICO" })
+    : await prisma.pca
+        .findFirst({ where: { ativo: true }, orderBy: { ano: "desc" } })
+        .then((pca) =>
+          pca
+            ? ({ status: "resolvido" as const, pca, totalAtivos: 1 })
+            : ({ status: "nenhum" as const }),
+        );
 
   const pcaAtivo = contextoPca.status === "resolvido" ? contextoPca.pca : null;
+  const isAdmin = !setorTecnicoId;
 
-  const categoriaIds = categorias.map((c) => c.id);
+  // 1. Demandas/Consolidações encaminhadas ESTRITAMENTE para este Setor Técnico (ou todas, se Admin)
+  const consolidacoes = pcaAtivo
+    ? await prisma.consolidacaoTecnica.findMany({
+        where: {
+          pcaAno: pcaAtivo.ano,
+          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+          ...(setorTecnicoId ? { setorTecnicoId } : {}),
+        },
+        include: {
+          categoria: true,
+          setorTecnico: { select: { id: true, nome: true } },
+          itensDfd: {
+            include: {
+              dfd: { include: { unidade: { select: { nome: true } } } },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+          itensTecnicos: { orderBy: { createdAt: "asc" } },
+          estudoTecnicoPreliminar: { select: { status: true } },
+          analiseRiscos: { select: { status: true } },
+          instrumentoMedicaoResultado: { select: { status: true } },
+          _count: { select: { statusLicitacao: true, processosExecucao: true } },
+        },
+        orderBy: [{ categoria: { nome: "asc" } }, { createdAt: "asc" }],
+      })
+    : [];
 
-  const [pendentesDfd, aguardandoAprovacaoDfd, pendentesTecnicos, consolidacoesPorCategoria] = await Promise.all([
-    pcaAtivo
-      ? prisma.itemDfd.groupBy({
-          by: ["categoriaId"],
-          where: {
-            categoriaId: { in: categoriaIds },
-            consolidacaoTecnicaId: null,
-            dfd: {
-              ano: pcaAtivo.ano,
-              status: "APROVADO",
-              statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
-              ...(setorTecnicoId
-                ? {
-                    OR: [
-                      { setorTecnicoDestinoId: setorTecnicoId },
-                      {
-                        setorTecnicoDestinoId: null,
-                        itens: { some: { categoria: { setorTecnicoId } } },
-                      },
-                    ],
-                  }
-                : {}),
+  const demandasFormatadas: DemandaSetorTecnicoRow[] = consolidacoes.map((c) => {
+    const tituloObjeto = resolverTituloConsolidacao({
+      tituloObjeto: c.tituloObjeto,
+      categoriaNome: c.categoria.nome,
+      consolidarPorObjeto: c.categoria.consolidarPorObjeto,
+      itensDfd: c.itensDfd,
+    });
+    const codigosPncp = extrairCodigosPncpDistintos({
+      codigosPncp: c.codigosPncp,
+      codigoPca: c.codigoPca,
+      itensCodigos: c.itensDfd.map((i) => i.codigoPncpReferencia),
+      fallbackCategoria: c.categoria.consolidarPorObjeto ? null : c.categoria.codigoPcaPadrao,
+    });
+    const unidades = [...new Set(c.itensDfd.map((i) => i.dfd.unidade.nome))];
+    const valorTotal =
+      c.itensDfd.reduce((s, i) => s + Number(i.valorTotal || 0), 0) +
+      c.itensTecnicos.reduce((s, i) => s + Number(i.valorTotal || 0), 0);
+    const bloqueadoAlteracao =
+      c.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
+      c._count.statusLicitacao > 0 ||
+      c._count.processosExecucao > 0;
+
+    return {
+      id: c.id,
+      categoriaId: c.categoriaId,
+      categoriaNome: c.categoria.nome,
+      categoriaTipo: c.categoria.tipo,
+      consolidarPorObjeto: c.categoria.consolidarPorObjeto,
+      setorTecnicoId: c.setorTecnicoId,
+      setorTecnicoNome: c.setorTecnico.nome,
+      tituloObjeto,
+      processoSEI: c.processoSEI,
+      codigosPncp,
+      qtdItens: c.itensDfd.length + c.itensTecnicos.length,
+      valorTotal,
+      unidadesResumo:
+        unidades.length === 0
+          ? "Inclusão Técnica"
+          : unidades.length === 1
+            ? unidades[0]
+            : `${unidades[0]} + ${unidades.length - 1} unid.`,
+      dfdEditadoEm: c.dfdEditadoEm?.toISOString() ?? null,
+      statusEtp: c.estudoTecnicoPreliminar?.status ?? null,
+      statusRiscos: c.analiseRiscos?.status ?? null,
+      statusImr: c.instrumentoMedicaoResultado?.status ?? null,
+      imrHabilitadoManualmente: c.imrHabilitadoManualmente,
+      bloqueadoAlteracao,
+      itens: [
+        ...c.itensDfd.map((it) => ({
+          origem: "dfd" as const,
+          id: it.id,
+          nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+          unidadeNome: it.dfd.unidade.nome,
+          quantidade: Number(it.quantidade ?? 1),
+          valorTotal: Number(it.valorTotal),
+          codigoPncpReferencia: it.codigoPncpReferencia,
+        })),
+        ...c.itensTecnicos.map((it) => ({
+          origem: "tecnico" as const,
+          id: it.id,
+          nome: it.item,
+          unidadeNome: "Inclusão Técnica",
+          quantidade: Number(it.quantidade),
+          valorTotal: Number(it.valorTotal),
+          codigoPncpReferencia: null,
+        })),
+      ],
+    };
+  });
+
+  // 2. Categorias sob responsabilidade direta do setor com itens ainda não consolidados (fluxo complementar)
+  const categoriasPendentesSemCons = pcaAtivo
+    ? await prisma.categoria.findMany({
+        where: {
+          ativa: true,
+          fluxoContinuo: false,
+          ...(setorTecnicoId ? { setorTecnicoId } : {}),
+          itensDfd: {
+            some: {
+              consolidacaoTecnicaId: null,
+              dfd: {
+                ano: pcaAtivo.ano,
+                status: "APROVADO",
+                statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+                ...(setorTecnicoId
+                  ? {
+                      OR: [
+                        { setorTecnicoDestinoId: setorTecnicoId },
+                        { setorTecnicoDestinoId: null },
+                      ],
+                    }
+                  : {}),
+              },
             },
           },
-          _count: { _all: true },
-        })
-      : Promise.resolve([]),
-    pcaAtivo
-      ? prisma.itemDfd.groupBy({
-          by: ["categoriaId"],
-          where: {
-            categoriaId: { in: categoriaIds },
-            consolidacaoTecnicaId: null,
-            dfd: { ano: pcaAtivo.ano, status: "AGUARDANDO_APROVACAO" },
-          },
-          _count: { _all: true },
-        })
-      : Promise.resolve([]),
-    prisma.itemTecnico.groupBy({
-      by: ["categoriaId"],
-      where: { categoriaId: { in: categoriaIds }, consolidacaoTecnicaId: null },
-      _count: { _all: true },
-    }),
-    pcaAtivo
-      ? prisma.consolidacaoTecnica.groupBy({
-          by: ["categoriaId"],
-          where: { categoriaId: { in: categoriaIds }, pcaAno: pcaAtivo.ano },
-          _count: { _all: true },
-        })
-      : Promise.resolve([]),
-  ]);
-
-  const somarPorCategoria = (lista: { categoriaId: string; _count: { _all: number } }[]) =>
-    new Map(lista.map((p) => [p.categoriaId, p._count._all]));
-  const dfdPorId = somarPorCategoria(pendentesDfd);
-  const aguardandoPorId = somarPorCategoria(aguardandoAprovacaoDfd);
-  const tecnicosPorId = somarPorCategoria(pendentesTecnicos);
-  const consolidacoesPorId = somarPorCategoria(consolidacoesPorCategoria);
-
-  const categoriasSemPncp = categorias.filter(
-    (c) =>
-      !c.fluxoContinuo &&
-      !c.ignoraPCA &&
-      !c.codigoPcaPadrao?.trim() &&
-      ((dfdPorId.get(c.id) ?? 0) > 0 || (aguardandoPorId.get(c.id) ?? 0) > 0),
-  );
+        },
+        select: { id: true, nome: true },
+        orderBy: { nome: "asc" },
+      })
+    : [];
 
   return (
     <div className="space-y-6">
@@ -115,9 +162,10 @@ export default async function SetorTecnicoHomePage({
           Consolidação Técnica, DFD Consolidado, ETP, Mapa de Riscos e IMR — Setor Técnico
         </h1>
         <p className="text-sm text-slate-500">
-          Consolidação final da lista de itens por competência (STI, Patrimônio, SOBE, DAS,
-          Almoxarifado, Transportes, DSIB, PROAD e Comitês), emissão do DFD Consolidado e elaboração
-          do Estudo Técnico Preliminar (ETP), Mapa de Riscos e IMR.
+          Visualize exatamente as demandas encaminhadas ao seu setor conforme a compilação do PCA{" "}
+          {pcaAtivo?.ano ?? ""} (agrupadas ou individuais), edite o DFD Consolidado antes do PDF,
+          elabore ETP/Riscos e, quando tecnicamente conveniente, agrupe ou separe demandas mantendo
+          todos os IDs PNCP.
         </p>
       </div>
 
@@ -127,104 +175,26 @@ export default async function SetorTecnicoHomePage({
         </div>
       )}
 
-      {pcaAtivo && categoriasSemPncp.length > 0 && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 text-xs text-amber-950">
-          <p className="font-bold">
-            ⚠️ Atenção — {categoriasSemPncp.length} categoria(s) ainda sem ID do PNCP lançado no PCA {pcaAtivo.ano}
-          </p>
-          <p className="mt-1 leading-relaxed">
-            O PCA {pcaAtivo.ano} só pode seguir para a emissão do DFD Consolidado, ETP, Mapa de Riscos e IMR
-            depois que <strong>todos os IDs do PNCP (ex.: 925543-XX/{pcaAtivo.ano})</strong> estiverem devidamente
-            lançados no sistema. Clique em <strong>&quot;Abrir DFD / ETP / Riscos&quot;</strong> nas categorias
-            sinalizadas abaixo (ou acesse <strong>Admin → PCA</strong>) para incluir o ID do PNCP faltante.
-          </p>
-        </div>
+      {pcaAtivo && (
+        <SetorTecnicoDemandasClient demandas={demandasFormatadas} isAdmin={isAdmin} />
       )}
 
-      {pcaAtivo && (
-        <div className="overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-slate-500">
-              <tr>
-                <th className="px-4 py-2 font-medium">Categoria</th>
-                {!setorTecnicoId && (
-                  <th className="px-4 py-2 font-medium">Setor Técnico Competente</th>
-                )}
-                <th className="px-4 py-2 font-medium">ID Contratação PNCP</th>
-                <th className="px-4 py-2 font-medium">Itens (Aprovados / Em aprovação PROAD)</th>
-                <th className="px-4 py-2 font-medium">Processos consolidados</th>
-                <th className="px-4 py-2 font-medium">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {categorias.map((c) => {
-                const pendentes = (dfdPorId.get(c.id) ?? 0) + (tecnicosPorId.get(c.id) ?? 0);
-                const emAprovacao = aguardandoPorId.get(c.id) ?? 0;
-                const semPncp = !c.fluxoContinuo && !c.ignoraPCA && !c.codigoPcaPadrao?.trim();
-                return (
-                  <tr key={c.id} className={semPncp && (pendentes + emAprovacao > 0) ? "bg-amber-50/40" : "hover:bg-slate-50"}>
-                    <td className="px-4 py-2 text-slate-900 font-medium">
-                      {c.nome}
-                      {c.consolidarPorObjeto && (
-                        <span className="ml-1.5 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                          Por Objeto
-                        </span>
-                      )}
-                    </td>
-                    {!setorTecnicoId && (
-                      <td className="px-4 py-2 text-slate-600">
-                        {c.setorTecnico?.nome ?? (
-                          <span className="text-xs text-amber-600">Sem setor vinculado</span>
-                        )}
-                      </td>
-                    )}
-                    <td className="px-4 py-2">
-                      {c.fluxoContinuo || c.ignoraPCA ? (
-                        <span className="text-xs text-slate-400">Fluxo Contínuo</span>
-                      ) : c.codigoPcaPadrao?.trim() ? (
-                        <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-800">
-                          {c.codigoPcaPadrao}
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                          ⚠️ Sem ID PNCP (Incluir)
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-slate-600">
-                      <span className="font-semibold text-slate-900">{pendentes}</span> aprovados
-                      {emAprovacao > 0 && (
-                        <span className="ml-1.5 rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
-                          +{emAprovacao} aguardando aprovação PROAD
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-slate-600">
-                      {consolidacoesPorId.get(c.id) ?? 0}
-                    </td>
-                    <td className="px-4 py-2">
-                      <Link
-                        href={`/consolidacao/${c.id}`}
-                        className="rounded-lg bg-[#003366] px-3 py-1 text-xs font-semibold text-white hover:bg-[#002244]"
-                      >
-                        Abrir DFD / ETP / Riscos
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-              {categorias.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={setorTecnicoId ? 5 : 6}
-                    className="px-4 py-6 text-center text-slate-400"
-                  >
-                    Nenhuma categoria atribuída ao seu setor ainda. Peça à PROAD para atribuir.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+      {pcaAtivo && categoriasPendentesSemCons.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+          <p className="font-semibold text-slate-800">
+            Categorias com itens aprovados ainda aguardando consolidação manual ({categoriasPendentesSemCons.length}):
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {categoriasPendentesSemCons.map((cat) => (
+              <Link
+                key={cat.id}
+                href={`/consolidacao/${cat.id}`}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-[#003366] hover:bg-blue-50"
+              >
+                {cat.nome}
+              </Link>
+            ))}
+          </div>
         </div>
       )}
     </div>

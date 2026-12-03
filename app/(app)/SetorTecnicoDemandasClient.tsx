@@ -1,0 +1,662 @@
+"use client";
+
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { brl } from "@/lib/formato";
+import {
+  agruparConsolidacoesAction,
+  devolverConsolidacaoProadAction,
+  habilitarImrOpcionalAction,
+  separarItensConsolidacaoAction,
+} from "@/lib/actions/consolidacao";
+import {
+  CheckCircle2,
+  AlertCircle,
+  Search,
+  Merge,
+  Split,
+  CornerUpLeft,
+  FileEdit,
+  FileText,
+  Layers,
+} from "lucide-react";
+
+export interface ItemResumoParaSeparacao {
+  origem: "dfd" | "tecnico";
+  id: string;
+  nome: string;
+  unidadeNome: string;
+  quantidade: number;
+  valorTotal: number;
+  codigoPncpReferencia: string | null;
+}
+
+export interface DemandaSetorTecnicoRow {
+  id: string;
+  categoriaId: string;
+  categoriaNome: string;
+  categoriaTipo: "MATERIAL" | "SERVICO";
+  consolidarPorObjeto: boolean;
+  setorTecnicoId: string;
+  setorTecnicoNome: string;
+  tituloObjeto: string;
+  processoSEI: string;
+  codigosPncp: string[];
+  qtdItens: number;
+  valorTotal: number;
+  unidadesResumo: string;
+  dfdEditadoEm: string | null;
+  statusEtp: "RASCUNHO" | "FINALIZADO" | null;
+  statusRiscos: "RASCUNHO" | "FINALIZADO" | null;
+  statusImr: "RASCUNHO" | "FINALIZADO" | null;
+  imrHabilitadoManualmente: boolean;
+  bloqueadoAlteracao: boolean;
+  itens: ItemResumoParaSeparacao[];
+}
+
+const STATUS_LABEL: Record<"RASCUNHO" | "FINALIZADO", string> = {
+  RASCUNHO: "Rascunho",
+  FINALIZADO: "Finalizado",
+};
+
+export default function SetorTecnicoDemandasClient({
+  demandas,
+  isAdmin,
+}: {
+  demandas: DemandaSetorTecnicoRow[];
+  isAdmin: boolean;
+}) {
+  const [isPending, startTransition] = useTransition();
+  const [busca, setBusca] = useState("");
+  const [filtroTipo, setFiltroTipo] = useState<"TODOS" | "MATERIAL" | "SERVICO">("TODOS");
+  const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
+  const [erro, setErro] = useState<string | null>(null);
+  const [sucesso, setSucesso] = useState<string | null>(null);
+
+  // Modal de Agrupar (Juntar em uma única licitação)
+  const [modalAgruparAberto, setModalAgruparAberto] = useState(false);
+  const [tituloAgrupamento, setTituloAgrupamento] = useState("");
+
+  // Modal de Devolução Justificada à PROAD
+  const [devolvendo, setDevolvendo] = useState<DemandaSetorTecnicoRow | null>(null);
+  const [justificativaDevolucao, setJustificativaDevolucao] = useState("");
+
+  // Modal de Separar / Desmembrar itens
+  const [separando, setSeparando] = useState<DemandaSetorTecnicoRow | null>(null);
+  const [itensParaSeparar, setItensParaSeparar] = useState<Set<string>>(new Set());
+  const [tituloSeparacao, setTituloSeparacao] = useState("");
+
+  const filtradas = demandas.filter((d) => {
+    if (filtroTipo !== "TODOS" && d.categoriaTipo !== filtroTipo) return false;
+    if (!busca.trim()) return true;
+    const q = busca.toLowerCase();
+    return (
+      d.tituloObjeto.toLowerCase().includes(q) ||
+      d.categoriaNome.toLowerCase().includes(q) ||
+      d.processoSEI.toLowerCase().includes(q) ||
+      d.setorTecnicoNome.toLowerCase().includes(q) ||
+      d.unidadesResumo.toLowerCase().includes(q) ||
+      d.codigosPncp.some((c) => c.toLowerCase().includes(q))
+    );
+  });
+
+  const demandasSelecionadas = demandas.filter((d) => selecionadas.has(d.id));
+  const idsPncpUnidosPreview = [
+    ...new Set(demandasSelecionadas.flatMap((d) => d.codigosPncp)),
+  ];
+
+  function toggleSelecao(id: string) {
+    setSelecionadas((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  function confirmarAgrupamento() {
+    setErro(null);
+    setSucesso(null);
+    startTransition(async () => {
+      try {
+        await agruparConsolidacoesAction(Array.from(selecionadas), tituloAgrupamento);
+        setModalAgruparAberto(false);
+        setTituloAgrupamento("");
+        setSelecionadas(new Set());
+        setSucesso(
+          "Demandas agrupadas em uma única licitação com sucesso! Todos os IDs PNCP distintos foram preservados.",
+        );
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : "Erro ao agrupar demandas.");
+      }
+    });
+  }
+
+  function confirmarDevolucao() {
+    if (!devolvendo) return;
+    setErro(null);
+    setSucesso(null);
+    startTransition(async () => {
+      try {
+        await devolverConsolidacaoProadAction(devolvendo.id, justificativaDevolucao);
+        setDevolvendo(null);
+        setJustificativaDevolucao("");
+        setSucesso(
+          `Demanda "${devolvendo.tituloObjeto}" devolvida à PROAD com justificativa registrada.`,
+        );
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : "Erro ao devolver demanda.");
+      }
+    });
+  }
+
+  function confirmarSeparacao() {
+    if (!separando) return;
+    const itemDfdIds: string[] = [];
+    const itemTecnicoIds: string[] = [];
+    for (const chave of itensParaSeparar) {
+      const [origem, id] = chave.split(":");
+      if (origem === "dfd") itemDfdIds.push(id);
+      else if (origem === "tecnico") itemTecnicoIds.push(id);
+    }
+    setErro(null);
+    setSucesso(null);
+    startTransition(async () => {
+      try {
+        await separarItensConsolidacaoAction(
+          separando.id,
+          itemDfdIds,
+          itemTecnicoIds,
+          tituloSeparacao,
+        );
+        setSeparando(null);
+        setItensParaSeparar(new Set());
+        setTituloSeparacao("");
+        setSucesso("Itens desmembrados em uma nova demanda separada com sucesso!");
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : "Erro ao desmembrar itens.");
+      }
+    });
+  }
+
+  function habilitarImrOpcional(consolidacaoId: string) {
+    setErro(null);
+    setSucesso(null);
+    startTransition(async () => {
+      try {
+        await habilitarImrOpcionalAction(consolidacaoId);
+        setSucesso("IMR (opcional) habilitado para esta demanda.");
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : "Erro ao habilitar IMR.");
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      {sucesso && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <span>{sucesso}</span>
+        </div>
+      )}
+      {erro && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+          <span>{erro}</span>
+        </div>
+      )}
+
+      {/* Barra de filtros + Faculdade de Agrupar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar demanda, categoria, ID PNCP..."
+              className="w-64 rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#003366] focus:outline-none"
+            />
+          </div>
+          <select
+            value={filtroTipo}
+            onChange={(e) => setFiltroTipo(e.target.value as typeof filtroTipo)}
+            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="TODOS">Materiais e Serviços ({demandas.length})</option>
+            <option value="MATERIAL">Somente Bens / Materiais</option>
+            <option value="SERVICO">Somente Serviços</option>
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selecionadas.size >= 2 && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => {
+                setTituloAgrupamento("");
+                setModalAgruparAberto(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#003366] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244] disabled:opacity-50"
+            >
+              <Merge className="h-3.5 w-3.5" />
+              <span>Agrupar {selecionadas.size} demandas em 1 licitação</span>
+            </button>
+          )}
+          <span className="text-[11px] text-slate-500">
+            Marque 2 ou mais demandas para juntá-las numa única licitação (preservando todos os IDs PNCP).
+          </span>
+        </div>
+      </div>
+
+      {/* Tabela Principal */}
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+            <tr>
+              <th className="w-9 px-3 py-3 text-center">Juntar</th>
+              <th className="px-3 py-3">Demanda (conforme Compilação do PCA)</th>
+              {isAdmin && <th className="px-3 py-3">Setor Técnico</th>}
+              <th className="px-3 py-3">ID(s) Contratação PNCP</th>
+              <th className="px-3 py-3">Itens / Valor</th>
+              <th className="px-3 py-3">Documentos Técnicos &amp; Ações</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtradas.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={isAdmin ? 6 : 5}
+                  className="px-4 py-8 text-center text-sm text-slate-400"
+                >
+                  Nenhuma demanda encaminhada ao seu Setor Técnico encontrada.
+                </td>
+              </tr>
+            ) : (
+              filtradas.map((d) => {
+                const exibirImr =
+                  d.categoriaTipo === "SERVICO" ||
+                  d.statusImr !== null ||
+                  d.imrHabilitadoManualmente;
+
+                return (
+                  <tr key={d.id} className="hover:bg-slate-50/70">
+                    <td className="px-3 py-3 text-center align-top">
+                      <input
+                        type="checkbox"
+                        disabled={d.bloqueadoAlteracao}
+                        checked={selecionadas.has(d.id)}
+                        onChange={() => toggleSelecao(d.id)}
+                        title={
+                          d.bloqueadoAlteracao
+                            ? "ETP finalizado ou em licitação — não pode ser reagrupada"
+                            : "Selecionar para agrupar com outra demanda"
+                        }
+                      />
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      <div className="font-bold text-slate-900 text-[13px] leading-snug">
+                        {d.tituloObjeto}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                          <Layers className="h-3 w-3" />
+                          {d.categoriaNome}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-medium ${
+                            d.categoriaTipo === "MATERIAL"
+                              ? "bg-blue-50 text-[#003366]"
+                              : "bg-indigo-50 text-indigo-800"
+                          }`}
+                        >
+                          {d.categoriaTipo === "MATERIAL" ? "Bens / Materiais" : "Serviço"}
+                        </span>
+                        {d.consolidarPorObjeto && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
+                            Individual no PCA
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        SEI: <span className="font-mono text-slate-700">{d.processoSEI}</span> • Origem:{" "}
+                        {d.unidadesResumo}
+                      </div>
+                    </td>
+                    {isAdmin && (
+                      <td className="px-3 py-3 align-top font-medium text-slate-700">
+                        {d.setorTecnicoNome}
+                      </td>
+                    )}
+                    <td className="px-3 py-3 align-top">
+                      {d.codigosPncp.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {d.codigosPncp.map((cod) => (
+                            <span
+                              key={cod}
+                              className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800"
+                            >
+                              {cod}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] font-medium text-amber-700">
+                          Aguardando ID PNCP (PROAD)
+                        </span>
+                      )}
+                      {d.codigosPncp.length > 1 && (
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          {d.codigosPncp.length} IDs PNCP distintos agrupados
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 align-top whitespace-nowrap">
+                      <div className="font-bold text-slate-900">{brl(d.valorTotal)}</div>
+                      <div className="text-[11px] text-slate-500">{d.qtdItens} item(ns)</div>
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/consolidacao/${d.categoriaId}/dfd/${d.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#003366] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#003366] hover:bg-blue-50"
+                        >
+                          <FileEdit className="h-3 w-3" />
+                          <span>Editar DFD Consolidado</span>
+                        </Link>
+                        <a
+                          href={`/consolidacao/${d.categoriaId}/dfd/${d.id}/pdf`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#003366] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#002244]"
+                        >
+                          <FileText className="h-3 w-3" />
+                          <span>DFD (PDF)</span>
+                        </a>
+                        <Link
+                          href={`/consolidacao/${d.categoriaId}/etp/${d.id}`}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          ETP {d.statusEtp ? `(${STATUS_LABEL[d.statusEtp]})` : ""}
+                        </Link>
+                        <Link
+                          href={`/consolidacao/${d.categoriaId}/riscos/${d.id}`}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Riscos {d.statusRiscos ? `(${STATUS_LABEL[d.statusRiscos]})` : ""}
+                        </Link>
+                        {exibirImr ? (
+                          <Link
+                            href={`/consolidacao/${d.categoriaId}/imr/${d.id}`}
+                            className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                          >
+                            IMR {d.statusImr ? `(${STATUS_LABEL[d.statusImr]})` : ""}
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => habilitarImrOpcional(d.id)}
+                            className="rounded-lg border border-dashed border-slate-300 px-2 py-1 text-[10px] font-medium text-slate-500 hover:border-slate-400 hover:text-slate-700"
+                            title="Para bens/materiais o IMR não é obrigatório; clique caso deseje incluir opcionalmente."
+                          >
+                            + Incluir IMR (opcional)
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px]">
+                        <Link
+                          href={`/consolidacao/${d.categoriaId}`}
+                          className="text-slate-600 underline hover:text-slate-900"
+                        >
+                          Gerenciar itens da categoria
+                        </Link>
+                        {!d.bloqueadoAlteracao && d.itens.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSeparando(d);
+                              setItensParaSeparar(new Set());
+                              setTituloSeparacao("");
+                            }}
+                            className="inline-flex items-center gap-1 text-slate-600 underline hover:text-[#003366]"
+                          >
+                            <Split className="h-3 w-3" />
+                            <span>Separar itens</span>
+                          </button>
+                        )}
+                        {!d.bloqueadoAlteracao && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDevolvendo(d);
+                              setJustificativaDevolucao("");
+                            }}
+                            className="inline-flex items-center gap-1 text-red-600 underline hover:text-red-800"
+                          >
+                            <CornerUpLeft className="h-3 w-3" />
+                            <span>Devolver à PROAD</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Modal: Agrupar Demandas em 1 Licitação */}
+      {modalAgruparAberto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setModalAgruparAberto(false);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <h2 className="text-sm font-bold text-slate-900">
+              Agrupar {demandasSelecionadas.length} Demandas em uma Única Licitação
+            </h2>
+            <p className="text-xs text-slate-600">
+              Os itens das demandas selecionadas serão reunidos em um único processo (DFD Consolidado, ETP e Licitação), preservando <strong>todos os IDs PNCP distintos</strong>:
+            </p>
+            <div className="rounded-xl bg-slate-50 p-3 text-xs space-y-1.5">
+              {demandasSelecionadas.map((d) => (
+                <div key={d.id} className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-800">{d.tituloObjeto}</span>
+                  <span className="font-mono text-[11px] text-emerald-700">
+                    {d.codigosPncp.join(", ") || "Sem ID"}
+                  </span>
+                </div>
+              ))}
+              {idsPncpUnidosPreview.length > 0 && (
+                <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-700">
+                  <strong>IDs PNCP preservados na licitação unificada:</strong>{" "}
+                  <span className="font-mono text-emerald-800">{idsPncpUnidosPreview.join(", ")}</span>
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Título / Objeto da Licitação Unificada (opcional)
+              </label>
+              <input
+                type="text"
+                value={tituloAgrupamento}
+                onChange={(e) => setTituloAgrupamento(e.target.value)}
+                placeholder="Ex.: Licenciamento de Softwares Institucionais (Lote Unificado)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setModalAgruparAberto(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={confirmarAgrupamento}
+                className="rounded-xl bg-[#003366] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#002244] disabled:opacity-50"
+              >
+                {isPending ? "Agrupando..." : "Confirmar Agrupamento"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Devolver à PROAD com Justificativa */}
+      {devolvendo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setDevolvendo(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <h2 className="text-sm font-bold text-red-800">
+              Devolver Demanda à PROAD
+            </h2>
+            <p className="text-xs text-slate-600">
+              Demanda: <strong>{devolvendo.tituloObjeto}</strong> ({devolvendo.categoriaNome}).<br />
+              Ao confirmar, a demanda sairá da sua fila e retornará para o menu <strong>Encaminhamento aos Setores</strong> da PROAD com a justificativa abaixo.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Justificativa da devolução (obrigatória)
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={justificativaDevolucao}
+                onChange={(e) => setJustificativaDevolucao(e.target.value)}
+                placeholder="Ex.: Esta demanda trata de software corporativo de competência técnica da STI, não do DAIN."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setDevolvendo(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isPending || justificativaDevolucao.trim().length < 5}
+                onClick={confirmarDevolucao}
+                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isPending ? "Devolvendo..." : "Confirmar Devolução"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Separar / Desmembrar Itens */}
+      {separando && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setSeparando(null);
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Separar / Desmembrar Itens — {separando.tituloObjeto}
+            </h2>
+            <p className="text-xs text-slate-600">
+              Marque os itens que deseja separar em uma <strong>nova demanda/licitação distinta</strong> (deixe pelo menos 1 item na demanda original):
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Título da nova demanda separada (opcional)
+              </label>
+              <input
+                type="text"
+                value={tituloSeparacao}
+                onChange={(e) => setTituloSeparacao(e.target.value)}
+                placeholder={`Ex.: ${separando.tituloObjeto} — Lote 2`}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+              {separando.itens.map((it) => {
+                const chave = `${it.origem}:${it.id}`;
+                return (
+                  <label
+                    key={chave}
+                    className="flex items-start gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={itensParaSeparar.has(chave)}
+                      onChange={() => {
+                        setItensParaSeparar((prev) => {
+                          const n = new Set(prev);
+                          if (n.has(chave)) n.delete(chave);
+                          else n.add(chave);
+                          return n;
+                        });
+                      }}
+                      className="mt-0.5"
+                    />
+                    <div className="flex-1">
+                      <p className="font-medium text-slate-900">{it.nome}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {it.unidadeNome} • Qtd: {it.quantidade} • {brl(it.valorTotal)}
+                        {it.codigoPncpReferencia ? ` • PNCP: ${it.codigoPncpReferencia}` : ""}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-slate-500">
+                Selecionados para separar: <strong>{itensParaSeparar.size}</strong> de {separando.itens.length}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => setSeparando(null)}
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    itensParaSeparar.size === 0 ||
+                    itensParaSeparar.size >= separando.itens.length
+                  }
+                  onClick={confirmarSeparacao}
+                  className="rounded-xl bg-[#003366] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#002244] disabled:opacity-50"
+                >
+                  {isPending ? "Separando..." : "Confirmar Separação"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
+import { agruparItensConsolidacao } from "@/lib/agrupar-itens-consolidacao";
 import type { TermoReferenciaParaPdf } from "./termo-referencia-dados";
 
 export type ResultadoCarregarTermoReferenciaPdf =
@@ -22,7 +23,7 @@ export async function carregarTermoReferenciaParaPdf(
     where: { id: consolidacaoTecnicaId },
     include: {
       categoria: true,
-      itensDfd: true,
+      itensDfd: { include: { dfd: { include: { unidade: true } } } },
       itensTecnicos: true,
       estudoTecnicoPreliminar: true,
       pesquisaDePrecos: { include: { itens: { orderBy: { ordem: "asc" } } } },
@@ -38,6 +39,22 @@ export async function carregarTermoReferenciaParaPdf(
   const etp = consolidacao.estudoTecnicoPreliminar!;
   const pesquisa = consolidacao.pesquisaDePrecos!;
   const tr = consolidacao.termoReferencia;
+  const itensAgrupados = agruparItensConsolidacao([
+    ...consolidacao.itensDfd.map((it) => ({
+      nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
+      quantidade: it.quantidade != null ? Number(it.quantidade) : null,
+      valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: it.dfd?.unidade?.nome ?? "Demandante",
+    })),
+    ...consolidacao.itensTecnicos.map((it) => ({
+      nome: it.item,
+      quantidade: Number(it.quantidade),
+      valorUnit: Number(it.valorUnit),
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: "Inclusão Técnica",
+    })),
+  ]);
 
   return {
     tr: {
@@ -70,20 +87,13 @@ export async function carregarTermoReferenciaParaPdf(
       responsavelMatricula: tr.responsavelMatricula,
       finalizadoEm: tr.finalizadoEm,
 
-      itens: [
-        ...consolidacao.itensDfd.map((it) => ({
-          nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
-          quantidade: it.quantidade != null ? Number(it.quantidade) : null,
-          valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
-          valorTotal: Number(it.valorTotal),
-        })),
-        ...consolidacao.itensTecnicos.map((it) => ({
-          nome: it.item,
-          quantidade: Number(it.quantidade),
-          valorUnit: Number(it.valorUnit),
-          valorTotal: Number(it.valorTotal),
-        })),
-      ],
+      itens: itensAgrupados.map((it) => ({
+        nome: it.nome,
+        quantidade: it.quantidade,
+        valorUnit: it.valorUnit,
+        valorTotal: it.valorTotal,
+        demandantesTexto: it.demandantesTexto,
+      })),
     },
   };
 }

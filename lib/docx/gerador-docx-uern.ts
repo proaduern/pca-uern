@@ -294,46 +294,52 @@ export function criarTabelaItensDocx(itens: ItemDesdobradoMpe[]): Table {
     tableHeader: true,
     children: [
       new TableCell({
-        width: { size: 8, type: WidthType.PERCENTAGE },
+        width: { size: 6, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Item", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Item", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
-        width: { size: 36, type: WidthType.PERCENTAGE },
+        width: { size: 26, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ children: [new TextRun({ text: "Descrição do Objeto", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ children: [new TextRun({ text: "Descrição do Objeto", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
-        width: { size: 8, type: WidthType.PERCENTAGE },
+        width: { size: 20, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Unid.", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ children: [new TextRun({ text: "Demandantes (Qtd.)", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
-        width: { size: 8, type: WidthType.PERCENTAGE },
+        width: { size: 6, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Qtd.", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Unid.", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
-        width: { size: 14, type: WidthType.PERCENTAGE },
+        width: { size: 7, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Valor Unit. (R$)", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Qtd.", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
-        width: { size: 14, type: WidthType.PERCENTAGE },
+        width: { size: 11, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Valor Total (R$)", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Valor Unit. (R$)", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
       new TableCell({
         width: { size: 12, type: WidthType.PERCENTAGE },
         borders: bordaPadrao,
         shading: { fill: "003366" },
-        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Enquadramento (LC 675/20)", bold: true, color: "FFFFFF", size: 16, font: "Arial" })] })],
+        children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "Valor Total (R$)", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
+      }),
+      new TableCell({
+        width: { size: 12, type: WidthType.PERCENTAGE },
+        borders: bordaPadrao,
+        shading: { fill: "003366" },
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "Enquadramento (LC 675/20)", bold: true, color: "FFFFFF", size: 15, font: "Arial" })] })],
       }),
     ],
   });
@@ -349,47 +355,63 @@ export function criarTabelaItensDocx(itens: ItemDesdobradoMpe[]): Table {
       new TableRow({
         children: [
           new TableCell({
-            width: { size: 8, type: WidthType.PERCENTAGE },
+            width: { size: 6, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
-            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: it.ordemExibicao, bold: true, size: 16, font: "Arial" })] })],
+            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: it.ordemExibicao, bold: true, size: 15, font: "Arial" })] })],
           }),
           new TableCell({
-            width: { size: 36, type: WidthType.PERCENTAGE },
+            width: { size: 26, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
             children: [
               new Paragraph({
                 children: [
-                  new TextRun({ text: it.descricaoExibicao, size: 16, font: "Arial", bold: it.isCotaReservada }),
-                  ...(it.unidadesDemandantes ? [new TextRun({ text: `\nDemandantes: ${it.unidadesDemandantes}`, size: 13, font: "Arial", color: "555555" })] : []),
+                  new TextRun({ text: it.descricaoExibicao, size: 15, font: "Arial", bold: it.isCotaReservada }),
                 ],
               }),
             ],
           }),
           new TableCell({
-            width: { size: 8, type: WidthType.PERCENTAGE },
+            width: { size: 20, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
-            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: it.unidadeMedida, size: 16, font: "Arial" })] })],
+            children: [
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: it.unidadesDemandantes || "—",
+                    size: 13,
+                    font: "Arial",
+                    color: "444444",
+                  }),
+                ],
+              }),
+            ],
           }),
           new TableCell({
-            width: { size: 8, type: WidthType.PERCENTAGE },
+            width: { size: 6, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
-            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: String(it.quantidade), size: 16, font: "Arial" })] })],
+            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: it.unidadeMedida, size: 15, font: "Arial" })] })],
           }),
           new TableCell({
-            width: { size: 14, type: WidthType.PERCENTAGE },
+            width: { size: 7, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
-            children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brl(it.valorUnitarioEstimado), size: 16, font: "Arial" })] })],
+            children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: String(it.quantidade), size: 15, font: "Arial" })] })],
           }),
           new TableCell({
-            width: { size: 14, type: WidthType.PERCENTAGE },
+            width: { size: 11, type: WidthType.PERCENTAGE },
             borders: bordaPadrao,
             shading: { fill: zebra },
-            children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brl(it.valorTotalEstimado), size: 16, font: "Arial", bold: true })] })],
+            children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brl(it.valorUnitarioEstimado), size: 15, font: "Arial" })] })],
+          }),
+          new TableCell({
+            width: { size: 12, type: WidthType.PERCENTAGE },
+            borders: bordaPadrao,
+            shading: { fill: zebra },
+            children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: brl(it.valorTotalEstimado), size: 15, font: "Arial", bold: true })] })],
           }),
           new TableCell({
             width: { size: 12, type: WidthType.PERCENTAGE },
@@ -420,10 +442,10 @@ export function criarTabelaItensDocx(itens: ItemDesdobradoMpe[]): Table {
     new TableRow({
       children: [
         new TableCell({
-          columnSpan: 5,
+          columnSpan: 6,
           borders: bordaPadrao,
           shading: { fill: "EEEEEE" },
-          children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "VALOR TOTAL ESTIMADO DA CONTRATAÇÃO:", bold: true, size: 16, font: "Arial" })] })],
+          children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "VALOR TOTAL ESTIMADO DA CONTRATAÇÃO:", bold: true, size: 15, font: "Arial" })] })],
         }),
         new TableCell({
           borders: bordaPadrao,

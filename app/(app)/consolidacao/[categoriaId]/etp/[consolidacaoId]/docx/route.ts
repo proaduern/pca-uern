@@ -32,6 +32,7 @@ export async function GET(
           valorUnitarioEstimado: it.valorUnitarioEstimado,
           valorTotalEstimado: it.valorTotalEstimado,
           divisivel: it.divisivel,
+          unidadesDemandantes: it.unidadesDemandantes,
         }))
       : etp.itens.map((it, idx) => ({
           numeroItem: idx + 1,
@@ -40,6 +41,7 @@ export async function GET(
           valorUnitarioEstimado: it.valorUnit != null ? Number(it.valorUnit) : 0,
           valorTotalEstimado: Number(it.valorTotal),
           divisivel: true,
+          unidadesDemandantes: it.demandantesTexto ?? null,
         }));
 
   const buffer = await gerarBufferDocxEtp({

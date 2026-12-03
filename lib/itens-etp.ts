@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
+import { agruparItensConsolidacao } from "@/lib/agrupar-itens-consolidacao";
 import type { ResultadoAcao } from "@/lib/actions/tipos";
 
 export interface ItemEtpDto {
@@ -68,59 +69,32 @@ export async function obterOuInicializarItensEtp(
 
   if (!consolidacao) return [];
 
-  // Agrupa itens do DFD por nome para consolidar quantidades e rastrear demandantes
-  const mapa = new Map<
-    string,
-    {
-      nome: string;
-      quantidade: number;
-      valorUnit: number;
-      tipoBem: "CONSUMO" | "PERMANENTE" | null;
-      unidades: Set<string>;
-    }
-  >();
-
-  for (const it of consolidacao.itensDfd) {
-    const nome = (it.itemCatalogoNome ?? it.itemNomeLivre ?? it.categoria.nome).trim();
-    const atual = mapa.get(nome) ?? {
-      nome,
-      quantidade: 0,
-      valorUnit: it.valorUnit != null ? Number(it.valorUnit) : 0,
+  // Agrupa itens idênticos somando quantidades e formatando demandantes como "Unidade (qtd)"
+  const agrupados = agruparItensConsolidacao([
+    ...consolidacao.itensDfd.map((it) => ({
+      nome: (it.itemCatalogoNome ?? it.itemNomeLivre ?? it.categoria.nome).trim(),
+      quantidade: it.quantidade != null ? Number(it.quantidade) : 1,
+      valorUnit: it.valorUnit != null ? Number(it.valorUnit) : null,
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: it.dfd?.unidade?.nome ?? "Demandante",
+      categoriaNome: it.categoria.nome,
       tipoBem: it.tipoBem ?? null,
-      unidades: new Set<string>(),
-    };
-    atual.quantidade += Number(it.quantidade ?? 1);
-    if (!atual.valorUnit && it.valorUnit != null) {
-      atual.valorUnit = Number(it.valorUnit);
-    }
-    if (it.dfd?.unidade) {
-      const u = it.dfd.unidade;
-      atual.unidades.add(u.nome);
-    }
-    mapa.set(nome, atual);
-  }
-
-  for (const it of consolidacao.itensTecnicos) {
-    const nome = it.item.trim();
-    const atual = mapa.get(nome) ?? {
-      nome,
-      quantidade: 0,
+    })),
+    ...consolidacao.itensTecnicos.map((it) => ({
+      nome: it.item.trim(),
+      quantidade: Number(it.quantidade),
       valorUnit: Number(it.valorUnit),
+      valorTotal: Number(it.valorTotal),
+      unidadeNome: "Setor Técnico",
+      categoriaNome: consolidacao.categoria.nome,
       tipoBem: it.tipoBem,
-      unidades: new Set<string>(),
-    };
-    atual.quantidade += Number(it.quantidade);
-    atual.unidades.add("Setor Técnico");
-    mapa.set(nome, atual);
-  }
+    })),
+  ]);
 
   const criados: ItemEtpDto[] = [];
   let ordem = 0;
 
-  for (const [, val] of mapa.entries()) {
-    const valorTotal = Number((val.quantidade * val.valorUnit).toFixed(2));
-    const demandantes = [...val.unidades].join(", ");
-
+  for (const val of agrupados) {
     const registro = await prisma.itemEtp.create({
       data: {
         consolidacaoTecnicaId: consolidacaoId,
@@ -129,11 +103,11 @@ export async function obterOuInicializarItensEtp(
         especificacaoCompleta: val.nome,
         quantidade: val.quantidade,
         unidadeMedida: "UN",
-        valorUnitarioEstimado: val.valorUnit,
-        valorTotalEstimado: valorTotal,
+        valorUnitarioEstimado: val.valorUnit ?? 0,
+        valorTotalEstimado: val.valorTotal,
         divisivel: consolidacao.categoria.tipo === "MATERIAL",
         tipoBem: val.tipoBem,
-        unidadesDemandantes: demandantes,
+        unidadesDemandantes: val.demandantesTexto,
       },
     });
 

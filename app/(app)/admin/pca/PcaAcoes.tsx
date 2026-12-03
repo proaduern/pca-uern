@@ -189,14 +189,14 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
         </form>
       )}
 
-      {/* Painel de Publicação no PNCP (Manual ou API) e Encaminhamento Automático ao Subsistema de ETP e Mapa de Riscos */}
+      {/* Painel de Conclusão do PCA (somente conclui/fecha o PCA; encaminhamento ocorre no menu Encaminhamento aos Setores) */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
           executar(
             () => publicarPcaEEncaminharParaEtpAction(fd),
-            "Publicação manual registrada e demandas encaminhadas automaticamente para o Subsistema de ETP e Mapa de Riscos (Setores Técnicos)!",
+            `PCA ${pca.ano} concluído com sucesso! Agora utilize o menu "Encaminhamento aos Setores" para distribuir as demandas compiladas aos Setores Técnicos.`,
           );
         }}
         className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs"
@@ -204,10 +204,10 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
         <input type="hidden" name="ano" value={pca.ano} />
         <div className="flex-1 min-w-[16rem]">
           <p className="font-semibold text-indigo-950">
-            Conclusão do PCA no PNCP &amp; Disparo Automático para os Setores Técnicos (DFD Consolidado, ETP, Riscos e IMR)
+            Conclusão Oficial do PCA {pca.ano}
           </p>
           <p className="mt-0.5 text-[11px] text-indigo-800">
-            Valida que todos os DFDs primários foram analisados e que todas as categorias possuem seu ID do PNCP (ex.: 925543-XX/{pca.ano}) lançado (sem inventar códigos), consolidando e encaminhando as listas de itens para o Setor Técnico competente.
+            Valida que todos os DFDs primários foram analisados e que todas as linhas compiladas possuem ID do PNCP (ex.: 925543-XX/{pca.ano}), concluindo o PCA. O encaminhamento aos Setores Técnicos é feito separadamente no menu <strong>Encaminhamento aos Setores</strong>.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -216,7 +216,7 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
             disabled={isPending}
             className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
-            {isPending ? "Validando IDs PNCP e processando..." : "Concluir PCA & Encaminhar aos Setores Técnicos (ETP / Riscos / IMR)"}
+            {isPending ? "Validando IDs PNCP e concluindo..." : "Concluir PCA"}
           </button>
           <button
             type="button"
@@ -224,7 +224,7 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
             onClick={() =>
               executar(
                 () => publicarPcaViaApiPncpAction(pca.ano),
-                "PCA publicado diretamente via API do PNCP e encaminhado ao ETP/Riscos!",
+                `PCA ${pca.ano} publicado via API do PNCP e concluído! Prossiga no menu "Encaminhamento aos Setores".`,
               )
             }
             title="Requer credenciais de integrador do PNCP configuradas pela STI/UERN"
