@@ -892,12 +892,15 @@ model ConsolidacaoTecnica {
   codigosPncp  String[] @default([])
   tituloObjeto String?
 
-  // Controle de encaminhamento pela PROAD e devolução justificada pelo Setor Técnico
-  statusEncaminhamento  String    @default("ENCAMINHADO_SETOR_TECNICO") // PENDENTE_ENCAMINHAMENTO | ENCAMINHADO_SETOR_TECNICO | DEVOLVIDO_PROAD
-  encaminhadoEm         DateTime?
-  devolucaoJustificativa String?
-  devolvidoEm           DateTime?
-  devolvidoPorSetorNome String?
+  // Controle de encaminhamento pela PROAD e contestação de competência técnica pelo Setor Técnico
+  statusEncaminhamento        String    @default("ENCAMINHADO_SETOR_TECNICO") // PENDENTE_ENCAMINHAMENTO | ENCAMINHADO_SETOR_TECNICO | DEVOLVIDO_PROAD
+  encaminhadoEm               DateTime?
+  devolucaoJustificativa      String?
+  devolvidoEm                 DateTime?
+  devolvidoPorSetorNome       String?
+  devolucaoSetorSugeridoId    String?
+  devolucaoSetorSugeridoNome  String?
+  devolucaoParecerProad       String?
 
   // Campos editáveis do DFD Consolidado (antes da geração do PDF)
   dfdDescricaoSumaria        String?

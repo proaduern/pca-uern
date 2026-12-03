@@ -28,35 +28,42 @@ export default async function SetorTecnicoHomePage({
   const isAdmin = !setorTecnicoId;
 
   // 1. Demandas/Consolidações encaminhadas ESTRITAMENTE para este Setor Técnico (ou todas, se Admin)
-  const consolidacoes = pcaAtivo
-    ? await prisma.consolidacaoTecnica.findMany({
-        where: {
-          pcaAno: pcaAtivo.ano,
-          statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
-          ...(setorTecnicoId ? { setorTecnicoId } : {}),
-        },
-        include: {
-          categoria: true,
-          setorTecnico: { select: { id: true, nome: true } },
-          itensDfd: {
-            where: { excluidoTecnicamente: false },
-            include: {
-              dfd: { include: { unidade: { select: { nome: true } } } },
+  const [consolidacoes, setoresTecnicosAtivos] = await Promise.all([
+    pcaAtivo
+      ? prisma.consolidacaoTecnica.findMany({
+          where: {
+            pcaAno: pcaAtivo.ano,
+            statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+            ...(setorTecnicoId ? { setorTecnicoId } : {}),
+          },
+          include: {
+            categoria: true,
+            setorTecnico: { select: { id: true, nome: true } },
+            itensDfd: {
+              where: { excluidoTecnicamente: false },
+              include: {
+                dfd: { include: { unidade: { select: { nome: true } } } },
+              },
+              orderBy: { createdAt: "asc" },
             },
-            orderBy: { createdAt: "asc" },
+            itensTecnicos: {
+              where: { excluidoTecnicamente: false },
+              orderBy: { createdAt: "asc" },
+            },
+            estudoTecnicoPreliminar: { select: { status: true } },
+            analiseRiscos: { select: { status: true } },
+            instrumentoMedicaoResultado: { select: { status: true } },
+            _count: { select: { statusLicitacao: true, processosExecucao: true } },
           },
-          itensTecnicos: {
-            where: { excluidoTecnicamente: false },
-            orderBy: { createdAt: "asc" },
-          },
-          estudoTecnicoPreliminar: { select: { status: true } },
-          analiseRiscos: { select: { status: true } },
-          instrumentoMedicaoResultado: { select: { status: true } },
-          _count: { select: { statusLicitacao: true, processosExecucao: true } },
-        },
-        orderBy: [{ categoria: { nome: "asc" } }, { createdAt: "asc" }],
-      })
-    : [];
+          orderBy: [{ categoria: { nome: "asc" } }, { createdAt: "asc" }],
+        })
+      : Promise.resolve([]),
+    prisma.setorTecnico.findMany({
+      where: { ativo: true },
+      select: { id: true, nome: true },
+      orderBy: { nome: "asc" },
+    }),
+  ]);
 
   const demandasFormatadas: DemandaSetorTecnicoRow[] = consolidacoes.map((c) => {
     const tituloObjeto = resolverTituloConsolidacao({
@@ -104,6 +111,7 @@ export default async function SetorTecnicoHomePage({
       statusRiscos: c.analiseRiscos?.status ?? null,
       statusImr: c.instrumentoMedicaoResultado?.status ?? null,
       imrHabilitadoManualmente: c.imrHabilitadoManualmente,
+      devolucaoParecerProad: c.devolucaoParecerProad ?? null,
       bloqueadoAlteracao,
       itens: [
         ...c.itensDfd.map((it) => ({
@@ -180,7 +188,11 @@ export default async function SetorTecnicoHomePage({
       )}
 
       {pcaAtivo && (
-        <SetorTecnicoDemandasClient demandas={demandasFormatadas} isAdmin={isAdmin} />
+        <SetorTecnicoDemandasClient
+          demandas={demandasFormatadas}
+          isAdmin={isAdmin}
+          setoresTecnicos={setoresTecnicosAtivos}
+        />
       )}
 
       {pcaAtivo && categoriasPendentesSemCons.length > 0 && (

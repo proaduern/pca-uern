@@ -52,6 +52,7 @@ interface ItemCatalogoOpcao {
 
 interface ConsolidacaoHistorico {
   id: string;
+  setorTecnicoId?: string;
   tituloObjeto?: string;
   processoSEI: string;
   dataETP: string;
@@ -95,6 +96,7 @@ export default function PainelConsolidacao({
   pcaAno,
   processoSeiSugerido = "",
   categoriasPendentesPncp = [],
+  setoresTecnicos = [],
   pendentes,
   emAprovacaoProad = [],
   itensCatalogo,
@@ -110,6 +112,7 @@ export default function PainelConsolidacao({
   pcaAno: number | null;
   processoSeiSugerido?: string;
   categoriasPendentesPncp?: string[];
+  setoresTecnicos?: Array<{ id: string; nome: string }>;
   pendentes: ItemPendente[];
   emAprovacaoProad?: ItemEmAprovacaoProad[];
   itensCatalogo: ItemCatalogoOpcao[];
@@ -123,6 +126,8 @@ export default function PainelConsolidacao({
   const [editandoConsolidacao, setEditandoConsolidacao] = useState<ConsolidacaoHistorico | null>(null);
   const [devolvendoConsolidacao, setDevolvendoConsolidacao] = useState<ConsolidacaoHistorico | null>(null);
   const [justificativaDevolucao, setJustificativaDevolucao] = useState("");
+  const [setorSugeridoId, setSetorSugeridoId] = useState("");
+  const [cienteIncompetencia, setCienteIncompetencia] = useState(false);
   const [dataETP, setDataETP] = useState("");
   const [codigoPcaInput, setCodigoPcaInput] = useState(codigoPcaPadrao);
 
@@ -757,10 +762,13 @@ export default function PainelConsolidacao({
                               onClick={() => {
                                 setDevolvendoConsolidacao(c);
                                 setJustificativaDevolucao("");
+                                setSetorSugeridoId("");
+                                setCienteIncompetencia(false);
                               }}
-                              className="text-left text-[11px] text-red-600 underline hover:text-red-800"
+                              title="Use apenas se entender que esta categoria/demanda não é de competência técnica do seu setor."
+                              className="text-left text-[11px] text-amber-700 underline hover:text-amber-900"
                             >
-                              ↩ Devolver à PROAD
+                              ⚠️ Informar incompetência técnica
                             </button>
                           )}
                         </div>
@@ -856,17 +864,42 @@ export default function PainelConsolidacao({
             if (e.target === e.currentTarget && !isPending) setDevolvendoConsolidacao(null);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
-            <h2 className="text-sm font-bold text-red-800">
-              Devolver Demanda à PROAD
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-3.5">
+            <h2 className="text-sm font-bold text-amber-950">
+              ⚠️ Informar que esta demanda não é de competência técnica deste setor
             </h2>
             <p className="text-xs text-slate-600">
               Demanda: <strong>{devolvendoConsolidacao.tituloObjeto || categoriaNome}</strong> (SEI{" "}
-              {devolvendoConsolidacao.processoSEI}). A demanda retornará para a fila de redistribuição da PROAD.
+              {devolvendoConsolidacao.processoSEI}).
             </p>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-950">
+              <strong>Atenção:</strong> esta ação <strong>não conclui</strong> o processo — utilize-a
+              apenas quando entender que esta categoria/demanda pertence a outro Setor Técnico. A{" "}
+              <strong>PROAD</strong> analisará sua justificativa e poderá corroborar sua sugestão,
+              redirecionar para outro setor ou indeferir e manter sob sua responsabilidade.
+            </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Justificativa da devolução (obrigatória)
+                Indicar Setor Técnico mais aderente (opcional)
+              </label>
+              <select
+                value={setorSugeridoId}
+                onChange={(e) => setSetorSugeridoId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+              >
+                <option value="">Não indicar — deixar para a PROAD definir</option>
+                {setoresTecnicos
+                  .filter((s) => s.id !== devolvendoConsolidacao.setorTecnicoId)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nome}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Justificativa técnica (obrigatória) *
               </label>
               <textarea
                 rows={4}
@@ -877,6 +910,18 @@ export default function PainelConsolidacao({
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
+            <label className="flex items-start gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cienteIncompetencia}
+                onChange={(e) => setCienteIncompetencia(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Confirmo que esta demanda não é de competência técnica do meu setor e solicito
+                análise de redirecionamento pela PROAD.
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -888,19 +933,24 @@ export default function PainelConsolidacao({
               </button>
               <button
                 type="button"
-                disabled={isPending || justificativaDevolucao.trim().length < 5}
+                disabled={
+                  isPending || justificativaDevolucao.trim().length < 5 || !cienteIncompetencia
+                }
                 onClick={() => {
                   const id = devolvendoConsolidacao.id;
                   const motivo = justificativaDevolucao;
+                  const sugId = setorSugeridoId || null;
                   executar(async () => {
-                    await devolverConsolidacaoProadAction(id, motivo);
+                    await devolverConsolidacaoProadAction(id, motivo, sugId);
                     setDevolvendoConsolidacao(null);
                     setJustificativaDevolucao("");
-                  }, "Demanda devolvida à PROAD com justificativa registrada.");
+                    setSetorSugeridoId("");
+                    setCienteIncompetencia(false);
+                  }, "Informação de incompetência técnica enviada à PROAD para análise.");
                 }}
-                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-xl bg-amber-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                {isPending ? "Devolvendo..." : "Confirmar Devolução"}
+                {isPending ? "Enviando..." : "Enviar à PROAD para Análise"}
               </button>
             </div>
           </div>

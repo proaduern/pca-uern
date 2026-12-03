@@ -205,6 +205,12 @@ export default async function ConsolidacaoCategoriaPage({
     itensAguardandoAprovacao.find((it) => it.processoSeiOrigem || it.dfd.processoSeiOrigem)?.processoSeiOrigem ??
     "";
 
+  const setoresTecnicosAtivos = await prisma.setorTecnico.findMany({
+    where: { ativo: true },
+    select: { id: true, nome: true },
+    orderBy: { nome: "asc" },
+  });
+
   return (
     <PainelConsolidacao
       categoriaId={categoriaId}
@@ -217,11 +223,13 @@ export default async function ConsolidacaoCategoriaPage({
       pcaAno={pcaAtivo?.ano ?? null}
       processoSeiSugerido={processoSeiSugerido ?? ""}
       categoriasPendentesPncp={Array.from(categoriasSemPncpSet).sort()}
+      setoresTecnicos={setoresTecnicosAtivos}
       pendentes={pendentes}
       emAprovacaoProad={emAprovacaoProad}
       itensCatalogo={itensCatalogo.map((c) => ({ id: c.id, item: c.item, valor: Number(c.valor) }))}
       historico={historico.map((c) => ({
         id: c.id,
+        setorTecnicoId: c.setorTecnicoId,
         tituloObjeto: resolverTituloConsolidacao({
           tituloObjeto: c.tituloObjeto,
           categoriaNome: categoria.nome,

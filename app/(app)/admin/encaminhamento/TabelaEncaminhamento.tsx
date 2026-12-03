@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import {
   encaminharDemandaCompiladaAction,
   encaminharLoteDemandasCompiladasAction,
+  indeferirContestacaoCompetenciaAction,
   redirecionarConsolidacaoSetorAction,
   reverterEncaminhamentoConsolidacaoAction,
   type PayloadEncaminharDemandaCompilada,
@@ -47,6 +48,8 @@ export interface DemandaCompiladaEncaminhamento {
   devolucaoJustificativa: string | null;
   devolvidoEm: string | null;
   devolvidoPorSetorNome: string | null;
+  devolucaoSetorSugeridoId?: string | null;
+  devolucaoSetorSugeridoNome?: string | null;
   unidadeResumo: string;
   qtdDfds: number;
   qtdItens: number;
@@ -85,10 +88,16 @@ export default function TabelaEncaminhamento({
     const mapa: Record<string, string> = {};
     for (const d of [...demandasPendentes, ...demandasEncaminhadas]) {
       mapa[d.chave] =
-        d.setorTecnicoAtualId || d.setorTecnicoPadraoId || (setoresTecnicos[0]?.id ?? "");
+        (d.statusEncaminhamento === "DEVOLVIDO_PROAD" ? d.devolucaoSetorSugeridoId : null) ||
+        d.setorTecnicoAtualId ||
+        d.setorTecnicoPadraoId ||
+        (setoresTecnicos[0]?.id ?? "");
     }
     return mapa;
   });
+
+  const [indeferindo, setIndeferindo] = useState<DemandaCompiladaEncaminhamento | null>(null);
+  const [parecerIndeferimento, setParecerIndeferimento] = useState("");
 
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
@@ -501,9 +510,9 @@ export default function TabelaEncaminhamento({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-slate-900">{d.tituloObjeto}</span>
                         {devolvida && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                             <CornerUpLeft className="h-3 w-3" />
-                            Devolvida por {d.devolvidoPorSetorNome || "Setor Técnico"}
+                            Contestação de competência — {d.devolvidoPorSetorNome || "Setor Técnico"}
                           </span>
                         )}
                       </div>
@@ -517,9 +526,20 @@ export default function TabelaEncaminhamento({
                         </span>
                         <span>Origem: {d.unidadeResumo}</span>
                       </div>
-                      {devolvida && d.devolucaoJustificativa && (
-                        <div className="mt-2 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] text-red-800">
-                          <strong>Justificativa da devolução:</strong> {d.devolucaoJustificativa}
+                      {devolvida && (d.devolucaoJustificativa || d.devolucaoSetorSugeridoNome) && (
+                        <div className="mt-2 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 space-y-1">
+                          {d.devolucaoSetorSugeridoNome && (
+                            <div>
+                              <span className="rounded bg-blue-100 px-1.5 py-0.5 font-bold text-[#003366]">
+                                Setor sugerido: {d.devolucaoSetorSugeridoNome}
+                              </span>
+                            </div>
+                          )}
+                          {d.devolucaoJustificativa && (
+                            <div className="text-amber-950">
+                              <strong>Justificativa do setor:</strong> {d.devolucaoJustificativa}
+                            </div>
+                          )}
                         </div>
                       )}
                     </td>
@@ -574,15 +594,40 @@ export default function TabelaEncaminhamento({
                     <td className="px-3 py-3 align-top text-right">
                       <div className="flex flex-col items-end gap-1.5">
                         {abaAtiva === "pendentes" ? (
-                          <button
-                            type="button"
-                            disabled={isPending || !destinoAtual}
-                            onClick={() => encaminharIndividual(d)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-[#003366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#002244] disabled:opacity-50"
-                          >
-                            <Send className="h-3 w-3" />
-                            <span>{devolvida ? "Reencaminhar" : "Encaminhar"}</span>
-                          </button>
+                          <div className="flex flex-col items-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isPending || !destinoAtual}
+                              onClick={() => encaminharIndividual(d)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-[#003366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#002244] disabled:opacity-50"
+                            >
+                              <Send className="h-3 w-3" />
+                              <span>
+                                {devolvida
+                                  ? d.devolucaoSetorSugeridoId &&
+                                    destinoAtual === d.devolucaoSetorSugeridoId
+                                    ? "Corroborar e Redirecionar"
+                                    : "Redirecionar Setor"
+                                  : "Encaminhar"}
+                              </span>
+                            </button>
+                            {devolvida && d.consolidacaoId && (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => {
+                                  setIndeferindo(d);
+                                  setParecerIndeferimento(
+                                    `Análise PROAD: mantida sob competência técnica de ${d.devolvidoPorSetorNome || d.setorTecnicoAtualNome || "este setor"}.`,
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              >
+                                Rejeitar e Manter em{" "}
+                                {d.devolvidoPorSetorNome || d.setorTecnicoAtualNome || "Origem"}
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <>
                             <div className="flex items-center gap-1.5">
@@ -628,6 +673,72 @@ export default function TabelaEncaminhamento({
           </tbody>
         </table>
       </div>
+      {/* Modal PROAD: Rejeitar / Indeferir Contestação de Competência */}
+      {indeferindo && indeferindo.consolidacaoId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setIndeferindo(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Rejeitar Contestação e Manter em{" "}
+              {indeferindo.devolvidoPorSetorNome || indeferindo.setorTecnicoAtualNome}
+            </h3>
+            <p className="text-xs text-slate-600">
+              Demanda: <strong>{indeferindo.tituloObjeto}</strong> ({indeferindo.categoriaNome}). A
+              demanda voltará à fila do setor técnico original exibindo o parecer abaixo.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Parecer da PROAD (obrigatório) *
+              </label>
+              <textarea
+                rows={3}
+                value={parecerIndeferimento}
+                onChange={(e) => setParecerIndeferimento(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setIndeferindo(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isPending || parecerIndeferimento.trim().length < 5}
+                onClick={() => {
+                  const id = indeferindo.consolidacaoId!;
+                  const parecer = parecerIndeferimento;
+                  setMsgErro(null);
+                  setMsgSucesso(null);
+                  startTransition(async () => {
+                    const res = await indeferirContestacaoCompetenciaAction(id, parecer);
+                    if (res.erro) {
+                      setMsgErro(res.erro);
+                    } else {
+                      setIndeferindo(null);
+                      setParecerIndeferimento("");
+                      setMsgSucesso(
+                        `Contestação rejeitada: demanda mantida em ${indeferindo.devolvidoPorSetorNome || indeferindo.setorTecnicoAtualNome} com parecer da PROAD.`,
+                      );
+                    }
+                  });
+                }}
+                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isPending ? "Salvando..." : "Confirmar e Manter no Setor"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

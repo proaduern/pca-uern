@@ -412,11 +412,14 @@ export async function editarParametrosConsolidacaoAction(
 export async function devolverConsolidacaoProadAction(
   consolidacaoId: string,
   justificativa: string,
+  setorSugeridoId?: string | null,
 ) {
   const sessao = await exigirSetorTecnico();
   const motivo = justificativa.trim();
   if (!motivo || motivo.length < 5) {
-    throw new Error("Informe a justificativa da devolução à PROAD (mínimo 5 caracteres).");
+    throw new Error(
+      "Informe uma justificativa (mínimo 5 caracteres) explicando por que a demanda não é de competência técnica do setor.",
+    );
   }
 
   const cons = await prisma.consolidacaoTecnica.findUnique({
@@ -429,7 +432,7 @@ export async function devolverConsolidacaoProadAction(
   });
   if (!cons) throw new Error("Demanda/consolidação não encontrada.");
   if (sessao.tipo !== "ADMIN" && cons.setorTecnicoId !== sessao.id) {
-    throw new Error("Você não tem permissão para devolver esta demanda.");
+    throw new Error("Você não tem permissão para contestar esta demanda.");
   }
   if (
     cons.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
@@ -437,8 +440,21 @@ export async function devolverConsolidacaoProadAction(
     cons._count.processosExecucao > 0
   ) {
     throw new Error(
-      "Não é possível devolver: esta demanda já possui ETP finalizado ou avançou para Licitação/Execução.",
+      "Não é possível solicitar redirecionamento: esta demanda já possui ETP finalizado ou avançou para Licitação/Execução.",
     );
+  }
+
+  let sugeridoIdLimpo: string | null = null;
+  let sugeridoNome: string | null = null;
+  if (setorSugeridoId && setorSugeridoId.trim()) {
+    const setorSug = await prisma.setorTecnico.findUnique({
+      where: { id: setorSugeridoId.trim() },
+      select: { id: true, nome: true, ativo: true },
+    });
+    if (setorSug && setorSug.ativo && setorSug.id !== cons.setorTecnicoId) {
+      sugeridoIdLimpo = setorSug.id;
+      sugeridoNome = setorSug.nome;
+    }
   }
 
   await prisma.consolidacaoTecnica.update({
@@ -448,6 +464,9 @@ export async function devolverConsolidacaoProadAction(
       devolucaoJustificativa: motivo,
       devolvidoEm: new Date(),
       devolvidoPorSetorNome: cons.setorTecnico.nome,
+      devolucaoSetorSugeridoId: sugeridoIdLimpo,
+      devolucaoSetorSugeridoNome: sugeridoNome,
+      devolucaoParecerProad: null,
     },
   });
 

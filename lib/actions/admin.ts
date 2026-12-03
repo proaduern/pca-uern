@@ -2189,6 +2189,9 @@ async function executarEncaminhamentoDemandaCompilada(
         devolucaoJustificativa: null,
         devolvidoEm: null,
         devolvidoPorSetorNome: null,
+        devolucaoSetorSugeridoId: null,
+        devolucaoSetorSugeridoNome: null,
+        devolucaoParecerProad: null,
         tituloObjeto: existente.tituloObjeto || tituloObjeto || null,
         codigosPncp: codigosUnidos,
         codigoPca: codigosUnidos.length > 0 ? codigosUnidos.join(", ") : existente.codigoPca,
@@ -2238,6 +2241,9 @@ async function executarEncaminhamentoDemandaCompilada(
           devolucaoJustificativa: null,
           devolvidoEm: null,
           devolvidoPorSetorNome: null,
+          devolucaoSetorSugeridoId: null,
+          devolucaoSetorSugeridoNome: null,
+          devolucaoParecerProad: null,
         },
       });
       return { consolidacaoId: consExistentes[0] };
@@ -2350,6 +2356,44 @@ export async function redirecionarConsolidacaoSetorAction(
       devolucaoJustificativa: null,
       devolvidoEm: null,
       devolvidoPorSetorNome: null,
+      devolucaoSetorSugeridoId: null,
+      devolucaoSetorSugeridoNome: null,
+      devolucaoParecerProad: null,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/consolidacao");
+  revalidatePath("/etp-riscos");
+  return {};
+}
+
+export async function indeferirContestacaoCompetenciaAction(
+  consolidacaoId: string,
+  parecerProad: string,
+): Promise<ResultadoAcao> {
+  await exigirAdmin();
+  const parecerLimpo = parecerProad.trim();
+  if (parecerLimpo.length < 5) {
+    return {
+      erro: "Informe um breve parecer da PROAD (mínimo 5 caracteres) explicando a manutenção no setor técnico.",
+    };
+  }
+  const cons = await prisma.consolidacaoTecnica.findUnique({ where: { id: consolidacaoId } });
+  if (!cons) return { erro: "Demanda/consolidação não encontrada." };
+
+  await prisma.consolidacaoTecnica.update({
+    where: { id: consolidacaoId },
+    data: {
+      statusEncaminhamento: "ENCAMINHADO_SETOR_TECNICO",
+      encaminhadoEm: new Date(),
+      devolucaoParecerProad: parecerLimpo,
+      devolucaoJustificativa: null,
+      devolvidoEm: null,
+      devolvidoPorSetorNome: null,
+      devolucaoSetorSugeridoId: null,
+      devolucaoSetorSugeridoNome: null,
     },
   });
 

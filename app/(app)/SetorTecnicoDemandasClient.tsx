@@ -50,6 +50,7 @@ export interface DemandaSetorTecnicoRow {
   statusRiscos: "RASCUNHO" | "FINALIZADO" | null;
   statusImr: "RASCUNHO" | "FINALIZADO" | null;
   imrHabilitadoManualmente: boolean;
+  devolucaoParecerProad?: string | null;
   bloqueadoAlteracao: boolean;
   itens: ItemResumoParaSeparacao[];
 }
@@ -62,9 +63,11 @@ const STATUS_LABEL: Record<"RASCUNHO" | "FINALIZADO", string> = {
 export default function SetorTecnicoDemandasClient({
   demandas,
   isAdmin,
+  setoresTecnicos = [],
 }: {
   demandas: DemandaSetorTecnicoRow[];
   isAdmin: boolean;
+  setoresTecnicos?: Array<{ id: string; nome: string }>;
 }) {
   const [isPending, startTransition] = useTransition();
   const [busca, setBusca] = useState("");
@@ -77,9 +80,11 @@ export default function SetorTecnicoDemandasClient({
   const [modalAgruparAberto, setModalAgruparAberto] = useState(false);
   const [tituloAgrupamento, setTituloAgrupamento] = useState("");
 
-  // Modal de Devolução Justificada à PROAD
+  // Modal de Contestação de Competência Técnica (envia à PROAD para avaliação de redirecionamento)
   const [devolvendo, setDevolvendo] = useState<DemandaSetorTecnicoRow | null>(null);
   const [justificativaDevolucao, setJustificativaDevolucao] = useState("");
+  const [setorSugeridoId, setSetorSugeridoId] = useState("");
+  const [cienteIncompetencia, setCienteIncompetencia] = useState(false);
 
   // Modal de Separar / Desmembrar itens
   const [separando, setSeparando] = useState<DemandaSetorTecnicoRow | null>(null);
@@ -138,14 +143,20 @@ export default function SetorTecnicoDemandasClient({
     setSucesso(null);
     startTransition(async () => {
       try {
-        await devolverConsolidacaoProadAction(devolvendo.id, justificativaDevolucao);
+        await devolverConsolidacaoProadAction(
+          devolvendo.id,
+          justificativaDevolucao,
+          setorSugeridoId || null,
+        );
         setDevolvendo(null);
         setJustificativaDevolucao("");
+        setSetorSugeridoId("");
+        setCienteIncompetencia(false);
         setSucesso(
-          `Demanda "${devolvendo.tituloObjeto}" devolvida à PROAD com justificativa registrada.`,
+          `Informação de incompetência técnica registrada para "${devolvendo.tituloObjeto}". A PROAD avaliará o redirecionamento.`,
         );
       } catch (e) {
-        setErro(e instanceof Error ? e.message : "Erro ao devolver demanda.");
+        setErro(e instanceof Error ? e.message : "Erro ao registrar contestação.");
       }
     });
   }
@@ -453,14 +464,23 @@ export default function SetorTecnicoDemandasClient({
                             onClick={() => {
                               setDevolvendo(d);
                               setJustificativaDevolucao("");
+                              setSetorSugeridoId("");
+                              setCienteIncompetencia(false);
                             }}
-                            className="inline-flex items-center gap-1 text-red-600 underline hover:text-red-800"
+                            title="Use somente se entender que esta categoria/demanda não é de competência técnica do seu setor."
+                            className="inline-flex items-center gap-1 text-amber-700 underline hover:text-amber-900"
                           >
                             <CornerUpLeft className="h-3 w-3" />
-                            <span>Devolver à PROAD</span>
+                            <span>Informar incompetência técnica</span>
                           </button>
                         )}
                       </div>
+                      {d.devolucaoParecerProad && (
+                        <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-950">
+                          <strong>Parecer PROAD (competência mantida):</strong>{" "}
+                          {d.devolucaoParecerProad}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -535,7 +555,7 @@ export default function SetorTecnicoDemandasClient({
         </div>
       )}
 
-      {/* Modal: Devolver à PROAD com Justificativa */}
+      {/* Modal: Informar Incompetência Técnica à PROAD */}
       {devolvendo && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -543,27 +563,64 @@ export default function SetorTecnicoDemandasClient({
             if (e.target === e.currentTarget && !isPending) setDevolvendo(null);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
-            <h2 className="text-sm font-bold text-red-800">
-              Devolver Demanda à PROAD
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-3.5">
+            <h2 className="text-sm font-bold text-amber-950">
+              ⚠️ Informar que esta demanda não é de competência técnica deste setor
             </h2>
             <p className="text-xs text-slate-600">
-              Demanda: <strong>{devolvendo.tituloObjeto}</strong> ({devolvendo.categoriaNome}).<br />
-              Ao confirmar, a demanda sairá da sua fila e retornará para o menu <strong>Encaminhamento aos Setores</strong> da PROAD com a justificativa abaixo.
+              Demanda: <strong>{devolvendo.tituloObjeto}</strong> ({devolvendo.categoriaNome}).
             </p>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-950">
+              <strong>Atenção:</strong> esta ação <strong>não conclui</strong> o processo — utilize-a
+              apenas quando entender que esta categoria/demanda pertence a outro Setor Técnico. A{" "}
+              <strong>PROAD</strong> analisará sua justificativa e poderá{" "}
+              <strong>corroborar sua sugestão</strong>, <strong>redirecionar a outro setor</strong>{" "}
+              ou <strong>indeferir e manter</strong> a demanda sob sua responsabilidade.
+            </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Justificativa da devolução (obrigatória)
+                Indicar Setor Técnico mais aderente (opcional)
+              </label>
+              <select
+                value={setorSugeridoId}
+                onChange={(e) => setSetorSugeridoId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+              >
+                <option value="">Não indicar — deixar para a PROAD definir</option>
+                {setoresTecnicos
+                  .filter((s) => s.id !== devolvendo.setorTecnicoId)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nome}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Justificativa técnica (obrigatória) *
               </label>
               <textarea
                 rows={4}
                 required
                 value={justificativaDevolucao}
                 onChange={(e) => setJustificativaDevolucao(e.target.value)}
-                placeholder="Ex.: Esta demanda trata de software corporativo de competência técnica da STI, não do DAIN."
+                placeholder="Ex.: Esta categoria trata de equipamento/serviço fora da competência técnica deste setor; sugerimos avaliação de redirecionamento para o setor indicado."
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
+            <label className="flex items-start gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cienteIncompetencia}
+                onChange={(e) => setCienteIncompetencia(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Confirmo que esta demanda não é de competência técnica do meu setor e solicito
+                análise de redirecionamento pela PROAD.
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -575,11 +632,13 @@ export default function SetorTecnicoDemandasClient({
               </button>
               <button
                 type="button"
-                disabled={isPending || justificativaDevolucao.trim().length < 5}
+                disabled={
+                  isPending || justificativaDevolucao.trim().length < 5 || !cienteIncompetencia
+                }
                 onClick={confirmarDevolucao}
-                className="rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-xl bg-amber-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                {isPending ? "Devolvendo..." : "Confirmar Devolução"}
+                {isPending ? "Enviando..." : "Enviar à PROAD para Análise"}
               </button>
             </div>
           </div>
