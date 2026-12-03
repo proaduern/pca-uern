@@ -92,16 +92,37 @@ export async function obterOuInicializarItensEtp(
     })),
   ]);
 
+  // Busca especificações técnicas já cadastradas no Catálogo para pré-preencher automaticamente
+  const itensCatalogoComDesc = await prisma.itemCatalogo.findMany({
+    where: { ativo: true, descricaoTecnica: { not: null } },
+    select: { categoriaId: true, item: true, descricaoTecnica: true },
+  });
+  const mapaDescCatalogo = new Map<string, string>();
+  for (const ic of itensCatalogoComDesc) {
+    if (!ic.descricaoTecnica?.trim()) continue;
+    const norm = ic.item.trim().toLowerCase();
+    mapaDescCatalogo.set(`${ic.categoriaId}::${norm}`, ic.descricaoTecnica.trim());
+    if (!mapaDescCatalogo.has(norm)) {
+      mapaDescCatalogo.set(norm, ic.descricaoTecnica.trim());
+    }
+  }
+
   const criados: ItemEtpDto[] = [];
   let ordem = 0;
 
   for (const val of agrupados) {
+    const norm = val.nome.trim().toLowerCase();
+    const specCatalogo =
+      mapaDescCatalogo.get(`${consolidacao.categoriaId}::${norm}`) ??
+      mapaDescCatalogo.get(norm) ??
+      null;
+
     const registro = await prisma.itemEtp.create({
       data: {
         consolidacaoTecnicaId: consolidacaoId,
         ordem: ordem++,
         item: val.nome,
-        especificacaoCompleta: val.nome,
+        especificacaoCompleta: specCatalogo,
         quantidade: val.quantidade,
         unidadeMedida: "UN",
         valorUnitarioEstimado: val.valorUnit ?? 0,

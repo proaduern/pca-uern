@@ -8,7 +8,9 @@ export async function GET(
   { params }: { params: Promise<{ consolidacaoId: string }> },
 ) {
   const { consolidacaoId } = await params;
-  const resultado = await carregarDfdConsolidadoParaPdf(consolidacaoId);
+  const resultado = await carregarDfdConsolidadoParaPdf(consolidacaoId, {
+    exigirRevisaoSetor: true,
+  });
   if ("erro" in resultado) {
     return new Response(resultado.erro, { status: resultado.status });
   }

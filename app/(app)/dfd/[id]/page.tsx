@@ -79,6 +79,17 @@ export default async function DfdDetalhePage({
     (it) => categoriaVisivelPara(it.categoria, dfd.unidadeId) && itemCatalogoVisivelPara(it, it.categoria, dfd.unidadeId),
   );
 
+  // Mapa de especificações técnicas cadastradas no catálogo (somente exibido sob clique no item já incluído no DFD)
+  const mapaDescricaoCatalogo = new Map<string, string>();
+  for (const ic of todosItensCatalogo) {
+    if (!ic.descricaoTecnica?.trim()) continue;
+    const nomeNorm = ic.item.trim().toLowerCase();
+    mapaDescricaoCatalogo.set(`${ic.categoriaId}::${nomeNorm}`, ic.descricaoTecnica.trim());
+    if (!mapaDescricaoCatalogo.has(nomeNorm)) {
+      mapaDescricaoCatalogo.set(nomeNorm, ic.descricaoTecnica.trim());
+    }
+  }
+
   const total = dfd.itens.reduce((s, it) => s + Number(it.valorTotal), 0);
 
   const fasePadraoNaoAprovado = {
@@ -158,13 +169,36 @@ export default async function DfdDetalhePage({
       <section className="space-y-3 rounded-2xl border border-slate-100 bg-white shadow-sm p-4">
         <h2 className="text-sm font-semibold text-slate-900">Itens ({dfd.itens.length})</h2>
 
-        {dfd.itens.map((it) => (
+        {dfd.itens.map((it) => {
+          const nomeExibicao = it.itemCatalogoNome || it.itemNomeLivre || "(sem nome)";
+          const nomeNorm = nomeExibicao.trim().toLowerCase();
+          const especificacaoCatalogo =
+            mapaDescricaoCatalogo.get(`${it.categoriaId}::${nomeNorm}`) ??
+            mapaDescricaoCatalogo.get(nomeNorm) ??
+            null;
+
+          return (
           <div key={it.id} className="rounded-md border border-slate-200 p-3 text-sm">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-medium text-slate-900">
-                  {it.itemCatalogoNome || it.itemNomeLivre}
-                </p>
+                {especificacaoCatalogo ? (
+                  <details className="group">
+                    <summary className="cursor-pointer list-none font-medium text-slate-900 hover:text-[#003366]">
+                      <span>{nomeExibicao}</span>
+                      <span className="ml-2 inline-block rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#003366] group-open:bg-[#003366] group-open:text-white transition">
+                        Ver especificação técnica
+                      </span>
+                    </summary>
+                    <div className="mt-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3 text-xs text-slate-700 whitespace-pre-wrap">
+                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#003366]">
+                        Especificação Técnica Vinculada (Catálogo UERN)
+                      </div>
+                      {especificacaoCatalogo}
+                    </div>
+                  </details>
+                ) : (
+                  <p className="font-medium text-slate-900">{nomeExibicao}</p>
+                )}
                 <p className="text-xs text-slate-500">
                   {it.categoria.nome} · {it.tipo === "MATERIAL" ? "Material" : "Serviço"}
                   {it.categoria.setorTecnico?.nome
@@ -316,7 +350,8 @@ export default async function DfdDetalhePage({
               </>
             )}
           </div>
-        ))}
+          );
+        })}
 
         <div className="rounded-md bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900">
           Total: {brl(total)}

@@ -10,6 +10,8 @@ interface Campo {
   step?: string;
   required?: boolean;
   checkbox?: boolean;
+  textarea?: boolean;
+  placeholder?: string;
   options?: { value: string; label: string }[];
 }
 
@@ -47,7 +49,16 @@ export default function FormularioSimples({
       <h2 className="text-sm font-semibold text-slate-900">{titulo}</h2>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {campos.map((c) => (
-          <div key={c.name} className={c.checkbox ? "flex items-center gap-2 pt-5" : ""}>
+          <div
+            key={c.name}
+            className={
+              c.checkbox
+                ? "flex items-center gap-2 pt-5"
+                : c.textarea
+                  ? "sm:col-span-2"
+                  : ""
+            }
+          >
             {c.checkbox ? (
               <>
                 <input type="checkbox" name={c.name} id={c.name} className="h-4 w-4" />
@@ -73,12 +84,21 @@ export default function FormularioSimples({
                       </option>
                     ))}
                   </select>
+                ) : c.textarea ? (
+                  <textarea
+                    name={c.name}
+                    rows={3}
+                    required={c.required}
+                    placeholder={c.placeholder}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
                 ) : (
                   <input
                     name={c.name}
                     type={c.type ?? "text"}
                     step={c.step}
                     required={c.required}
+                    placeholder={c.placeholder}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
                 )}

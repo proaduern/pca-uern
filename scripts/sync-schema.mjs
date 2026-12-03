@@ -29,6 +29,12 @@ const COLUNAS_ITEM_DFD = [
   `"exclusaoTecnicaJustificativa" TEXT`,
   `"exclusaoTecnicaEm" TIMESTAMP(3)`,
   `"exclusaoTecnicaPorId" TEXT`,
+  `"duplicidadeValidadaEm" TIMESTAMP(3)`,
+  `"duplicidadeValidadaJustificativa" TEXT`,
+];
+
+const COLUNAS_ITEM_CATALOGO = [
+  `"descricaoTecnica" TEXT`,
 ];
 
 const COLUNAS_CATEGORIA = [
@@ -52,6 +58,8 @@ const COLUNAS_ITEM_TECNICO = [
   `"excluidoTecnicamente" BOOLEAN NOT NULL DEFAULT false`,
   `"exclusaoTecnicaJustificativa" TEXT`,
   `"exclusaoTecnicaEm" TIMESTAMP(3)`,
+  `"duplicidadeValidadaEm" TIMESTAMP(3)`,
+  `"duplicidadeValidadaJustificativa" TEXT`,
 ];
 
 const COLUNAS_CONSOLIDACAO = [
@@ -131,6 +139,12 @@ export async function syncSchema() {
     await executarSilencioso(`ALTER TABLE IF EXISTS "ItemDfd" ADD COLUMN IF NOT EXISTS ${col};`);
     await executarSilencioso(`ALTER TABLE IF EXISTS public."ItemDfd" ADD COLUMN IF NOT EXISTS ${col};`);
     await executarSilencioso(`ALTER TABLE IF EXISTS pca."ItemDfd" ADD COLUMN IF NOT EXISTS ${col};`);
+  }
+
+  for (const col of COLUNAS_ITEM_CATALOGO) {
+    await executarSilencioso(`ALTER TABLE IF EXISTS "ItemCatalogo" ADD COLUMN IF NOT EXISTS ${col};`);
+    await executarSilencioso(`ALTER TABLE IF EXISTS public."ItemCatalogo" ADD COLUMN IF NOT EXISTS ${col};`);
+    await executarSilencioso(`ALTER TABLE IF EXISTS pca."ItemCatalogo" ADD COLUMN IF NOT EXISTS ${col};`);
   }
 
   for (const col of COLUNAS_CATEGORIA) {

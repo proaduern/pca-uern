@@ -462,6 +462,7 @@ function formatarEventoAjusteItem(h: {
     AJUSTE_QUANTIDADE: `Ajuste Técnico de Quantidade — ${h.autorNome}`,
     EXCLUSAO_TECNICA: `Item Retirado da Demanda — ${h.autorNome}`,
     RESTAURACAO_TECNICA: `Item Restaurado na Demanda — ${h.autorNome}`,
+    VALIDACAO_NAO_DUPLICIDADE: `Conferência Técnica (Não é Duplicata) — ${h.autorNome}`,
   };
   const partes: string[] = [];
   if (h.descricaoAnterior && h.descricaoNova && h.descricaoAnterior !== h.descricaoNova) {

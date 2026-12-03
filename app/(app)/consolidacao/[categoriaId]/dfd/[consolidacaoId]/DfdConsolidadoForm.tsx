@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { salvarDfdConsolidadoAction } from "@/lib/actions/consolidacao";
 import { CheckCircle2, AlertCircle, FileText, Save, ArrowLeft } from "lucide-react";
 
@@ -33,7 +34,9 @@ export default function DfdConsolidadoForm({
 }: {
   dados: DfdConsolidadoEditData;
 }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [concluido, setConcluido] = useState(Boolean(dados.dfdEditadoEm));
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -47,9 +50,11 @@ export default function DfdConsolidadoForm({
     startTransition(async () => {
       try {
         await salvarDfdConsolidadoAction(dados.consolidacaoId, formData);
+        setConcluido(true);
         setSucesso(
-          "Alterações do DFD Consolidado salvas com sucesso! O PDF já refletirá os novos dados.",
+          "Revisão do DFD Consolidado salva e concluída! O botão de geração do PDF já está liberado.",
         );
+        router.refresh();
       } catch (err) {
         setErro(err instanceof Error ? err.message : "Erro ao salvar DFD Consolidado.");
       }
@@ -312,18 +317,36 @@ export default function DfdConsolidadoForm({
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>{isPending ? "Salvando..." : "Salvar Alterações do DFD Consolidado"}</span>
+            <span>
+              {isPending
+                ? "Salvando..."
+                : concluido
+                  ? "Salvar Novas Alterações do DFD"
+                  : "Salvar e Concluir Revisão do DFD"}
+            </span>
           </button>
 
-          <a
-            href={pdfHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#003366] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244]"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>Gerar / Baixar DFD Consolidado (PDF)</span>
-          </a>
+          {concluido ? (
+            <a
+              href={pdfHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#003366] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244]"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Gerar / Baixar DFD Consolidado (PDF)</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Salve e conclua a revisão do DFD acima para liberar a geração do PDF."
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-400 cursor-not-allowed"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Gerar DFD em PDF (conclua a revisão primeiro)</span>
+            </button>
+          )}
         </div>
       </div>
     </form>

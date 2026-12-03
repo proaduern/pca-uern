@@ -112,6 +112,7 @@ export default async function EditarDfdConsolidadoPage({
     excluidoTecnicamente: it.excluidoTecnicamente,
     exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
     exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+    duplicidadeValidadaEm: it.duplicidadeValidadaEm?.toISOString() ?? null,
   });
 
   const mapearDetalheTecnico = (
@@ -135,6 +136,7 @@ export default async function EditarDfdConsolidadoPage({
     excluidoTecnicamente: it.excluidoTecnicamente,
     exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
     exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+    duplicidadeValidadaEm: it.duplicidadeValidadaEm?.toISOString() ?? null,
   });
 
   const todosDetalhes: ItemConsolidadoDetalhe[] = [
@@ -176,14 +178,25 @@ export default async function EditarDfdConsolidadoPage({
           >
             Ir para ETP
           </Link>
-          <a
-            href={`/consolidacao/${categoriaId}/dfd/${consolidacaoId}/pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-xl bg-[#003366] px-3 py-2 text-xs font-semibold text-white hover:bg-[#002244]"
-          >
-            📄 Baixar DFD Consolidado (PDF)
-          </a>
+          {consolidacao.dfdEditadoEm ? (
+            <a
+              href={`/consolidacao/${categoriaId}/dfd/${consolidacaoId}/pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl bg-[#003366] px-3 py-2 text-xs font-semibold text-white hover:bg-[#002244]"
+            >
+              📄 Gerar / Baixar DFD Consolidado (PDF)
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Salve e conclua a revisão do DFD abaixo para liberar a geração do PDF."
+              className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-medium text-slate-400 cursor-not-allowed"
+            >
+              📄 Gerar DFD em PDF (salve a revisão primeiro)
+            </button>
+          )}
         </div>
       </div>
 

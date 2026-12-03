@@ -1,5 +1,6 @@
 export interface ItemEtpParaPdf {
   nome: string;
+  especificacaoTecnica?: string | null;
   quantidade: number | null;
   valorUnit: number | null;
   valorTotal: number;

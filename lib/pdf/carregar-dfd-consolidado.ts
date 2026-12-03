@@ -35,6 +35,7 @@ const JUSTIFICATIVA_PRIORIDADE: Record<string, string> = {
  */
 export async function carregarDfdConsolidadoParaPdf(
   consolidacaoTecnicaId: string,
+  opcoes?: { exigirRevisaoSetor?: boolean },
 ): Promise<ResultadoCarregarDfdConsolidadoPdf> {
   const sessao = await obterSessao();
   if (!sessao) return { erro: "Não autenticado.", status: 401 };
@@ -73,6 +74,17 @@ export async function carregarDfdConsolidadoParaPdf(
 
   if (!autorizado) {
     return { erro: "Acesso negado a esta consolidação técnica.", status: 403 };
+  }
+
+  if (
+    opcoes?.exigirRevisaoSetor &&
+    sessao.tipo === "SETOR_TECNICO" &&
+    !consolidacao.dfdEditadoEm
+  ) {
+    return {
+      erro: "Conclua primeiro a revisão/edição do DFD Consolidado ('Salvar e Concluir Revisão do DFD') antes de gerar o PDF.",
+      status: 403,
+    };
   }
 
   // 1. Construir a lista analítica de demandas de origem (Anexo)

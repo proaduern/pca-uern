@@ -362,20 +362,38 @@ export default function SetorTecnicoDemandasClient({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/consolidacao/${d.categoriaId}/dfd/${d.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#003366] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#003366] hover:bg-blue-50"
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                            d.dfdEditadoEm
+                              ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                              : "border border-[#003366] bg-[#003366] text-white hover:bg-[#002244]"
+                          }`}
                         >
                           <FileEdit className="h-3 w-3" />
-                          <span>Editar DFD Consolidado</span>
+                          <span>
+                            {d.dfdEditadoEm ? "Editar DFD ✓" : "Editar / Conferir DFD"}
+                          </span>
                         </Link>
-                        <a
-                          href={`/consolidacao/${d.categoriaId}/dfd/${d.id}/pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#003366] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#002244]"
-                        >
-                          <FileText className="h-3 w-3" />
-                          <span>DFD (PDF)</span>
-                        </a>
+                        {d.dfdEditadoEm ? (
+                          <a
+                            href={`/consolidacao/${d.categoriaId}/dfd/${d.id}/pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#003366] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#002244]"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>Gerar DFD (PDF)</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            title="Conclua a edição/conferência do DFD Consolidado para liberar a geração do PDF."
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-400 cursor-not-allowed"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>DFD (PDF)</span>
+                          </button>
+                        )}
                         <Link
                           href={`/consolidacao/${d.categoriaId}/etp/${d.id}`}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"

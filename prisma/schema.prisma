@@ -447,13 +447,14 @@ model Categoria {
 }
 
 model ItemCatalogo {
-  id          String    @id @default(cuid())
-  categoriaId String
-  categoria   Categoria @relation(fields: [categoriaId], references: [id])
-  item        String
-  valor       Decimal   @db.Decimal(14, 2)
-  tipoBem     TipoBem   @default(PERMANENTE)
-  ativo       Boolean   @default(true)
+  id               String    @id @default(cuid())
+  categoriaId      String
+  categoria        Categoria @relation(fields: [categoriaId], references: [id])
+  item             String
+  descricaoTecnica String?   @db.Text
+  valor            Decimal   @db.Decimal(14, 2)
+  tipoBem          TipoBem   @default(PERMANENTE)
+  ativo            Boolean   @default(true)
 
   // Item incluído no catálogo a partir de uma SolicitacaoCatalogo aceita
   // pela PROAD (em vez de cadastro manual direto) — só decorativo/informativo.
@@ -721,6 +722,10 @@ model ItemDfd {
   exclusaoTecnicaPorId         String?
   exclusaoTecnicaPor           SetorTecnico? @relation("ExclusaoTecnicaPorSetor", fields: [exclusaoTecnicaPorId], references: [id])
 
+  // Validação pelo Setor Técnico de que um alerta de duplicidade foi analisado e NÃO é duplicata
+  duplicidadeValidadaEm            DateTime?
+  duplicidadeValidadaJustificativa String?
+
   historicoAjustes HistoricoAjusteItem[]
 
   // Resultado da homologação (Licitação) — preenchido por item/grupo.
@@ -810,6 +815,9 @@ model ItemTecnico {
   excluidoTecnicamente         Boolean   @default(false)
   exclusaoTecnicaJustificativa String?
   exclusaoTecnicaEm            DateTime?
+
+  duplicidadeValidadaEm            DateTime?
+  duplicidadeValidadaJustificativa String?
 
   historicoAjustes HistoricoAjusteItem[]
 

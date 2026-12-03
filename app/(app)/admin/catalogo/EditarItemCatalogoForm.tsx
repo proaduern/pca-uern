@@ -11,6 +11,7 @@ export default function EditarItemCatalogoForm({
     id: string;
     categoriaId: string;
     item: string;
+    descricaoTecnica?: string | null;
     valor: number;
     tipoBem: "CONSUMO" | "PERMANENTE";
   };
@@ -43,7 +44,7 @@ export default function EditarItemCatalogoForm({
           }
         });
       }}
-      className="mt-2 w-64 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3"
+      className="mt-2 w-80 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3"
     >
       <div>
         <label className="mb-1 block text-xs font-medium text-slate-700">Categoria</label>
@@ -91,6 +92,18 @@ export default function EditarItemCatalogoForm({
           <option value="PERMANENTE">Permanente</option>
           <option value="CONSUMO">Consumo</option>
         </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-slate-700">
+          Descrição / Especificação técnica (opcional)
+        </label>
+        <textarea
+          name="descricaoTecnica"
+          rows={3}
+          defaultValue={item.descricaoTecnica ?? ""}
+          placeholder="Especificação técnica detalhada (carregada automaticamente no ETP/TR e visível sob clique no DFD)..."
+          className="w-full rounded-xl border border-slate-300 px-2 py-1 text-xs"
+        />
       </div>
 
       {erro && <p className="text-xs text-red-600">{erro}</p>}

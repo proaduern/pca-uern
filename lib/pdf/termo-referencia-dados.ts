@@ -2,6 +2,7 @@ import type { DadosTermoReferencia } from "../termo-referencia";
 
 export interface ItemTrParaPdf {
   nome: string;
+  especificacaoTecnica?: string | null;
   quantidade: number | null;
   valorUnit: number | null;
   valorTotal: number;

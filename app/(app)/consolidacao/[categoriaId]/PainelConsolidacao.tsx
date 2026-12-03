@@ -61,6 +61,7 @@ interface ConsolidacaoHistorico {
   codigoPca: string | null;
   codigosPncp?: string[];
   totalItens: number;
+  dfdEditadoEm?: string | null;
   statusEtp: "RASCUNHO" | "FINALIZADO" | null;
   statusRiscos: "RASCUNHO" | "FINALIZADO" | null;
   statusImr?: "RASCUNHO" | "FINALIZADO" | null;
@@ -704,16 +705,27 @@ export default function PainelConsolidacao({
                             href={`/consolidacao/${categoriaId}/dfd/${c.id}`}
                             className="font-semibold text-[#003366] underline hover:text-[#002244]"
                           >
-                            ✏️ Editar DFD Consolidado
+                            {c.dfdEditadoEm
+                              ? "✏️ Editar DFD Consolidado ✓"
+                              : "✏️ Editar / Conferir DFD Consolidado"}
                           </Link>
-                          <a
-                            href={`/consolidacao/${categoriaId}/dfd/${c.id}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium text-slate-700 underline hover:text-slate-900"
-                          >
-                            📄 DFD Consolidado (PDF)
-                          </a>
+                          {c.dfdEditadoEm ? (
+                            <a
+                              href={`/consolidacao/${categoriaId}/dfd/${c.id}/pdf`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-medium text-slate-700 underline hover:text-slate-900"
+                            >
+                              📄 Gerar DFD Consolidado (PDF)
+                            </a>
+                          ) : (
+                            <span
+                              title="Conclua a edição/conferência do DFD Consolidado para liberar a geração do PDF."
+                              className="text-slate-400 cursor-not-allowed"
+                            >
+                              📄 DFD Consolidado (PDF) — conclua a edição
+                            </span>
+                          )}
                           <Link href={`/consolidacao/${categoriaId}/etp/${c.id}`} className="text-slate-600 underline">
                             ETP {c.statusEtp ? `(${STATUS_DOCUMENTO_LABEL[c.statusEtp]})` : "— elaborar"}
                           </Link>

@@ -1268,6 +1268,7 @@ export async function criarItemCatalogoAction(
   await exigirAdmin();
   const categoriaId = String(formData.get("categoriaId") ?? "");
   const item = String(formData.get("item") ?? "").trim();
+  const descricaoTecnica = String(formData.get("descricaoTecnica") ?? "").trim() || null;
   const valor = Number(formData.get("valor") ?? 0);
   const tipoBem = (String(formData.get("tipoBem") ?? "") || "PERMANENTE") as
     | "CONSUMO"
@@ -1281,7 +1282,7 @@ export async function criarItemCatalogoAction(
 
   try {
     await prisma.itemCatalogo.create({
-      data: { categoriaId, item, valor, tipoBem },
+      data: { categoriaId, item, descricaoTecnica, valor, tipoBem },
     });
   } catch (erro) {
     if (
@@ -1498,6 +1499,10 @@ export async function atualizarItemCatalogoAction(
   await exigirAdmin();
   const categoriaId = String(formData.get("categoriaId") ?? "");
   const item = String(formData.get("item") ?? "").trim();
+  const temCampoDescricao = formData.has("descricaoTecnica");
+  const descricaoTecnica = temCampoDescricao
+    ? String(formData.get("descricaoTecnica") ?? "").trim() || null
+    : undefined;
   const valor = Number(formData.get("valor") ?? 0);
   const tipoBem = (String(formData.get("tipoBem") ?? "") || "PERMANENTE") as
     | "CONSUMO"
@@ -1604,7 +1609,13 @@ export async function atualizarItemCatalogoAction(
       async (tx) => {
         await tx.itemCatalogo.update({
           where: { id: itemId },
-          data: { categoriaId, item, valor, tipoBem },
+          data: {
+            categoriaId,
+            item,
+            valor,
+            tipoBem,
+            ...(descricaoTecnica !== undefined ? { descricaoTecnica } : {}),
+          },
         });
 
         for (const grupo of gruposDfd.values()) {

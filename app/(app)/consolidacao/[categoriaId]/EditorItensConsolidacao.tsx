@@ -9,6 +9,7 @@ import {
   excluirItemTecnicoConsolidacaoAction,
   padronizarItemPeloCatalogoConsolidacaoAction,
   restaurarItemTecnicoConsolidacaoAction,
+  validarNaoDuplicidadeGrupoAction,
 } from "@/lib/actions/consolidacao";
 import {
   obterTimelineItemDfdAction,
@@ -35,6 +36,7 @@ export interface ItemConsolidadoDetalhe {
   excluidoTecnicamente: boolean;
   exclusaoJustificativa?: string | null;
   exclusaoEm?: string | null;
+  duplicidadeValidadaEm?: string | null;
 }
 
 export interface ItemAgrupadoPreview {
@@ -126,6 +128,8 @@ export default function EditorItensConsolidacao({
 
   // Modal Inspetor de Duplicidades (null = fechado, "ALL" = todos os grupos, ou chave específica)
   const [duplicidadeInspecionada, setDuplicidadeInspecionada] = useState<string | null>(null);
+  const [validandoNaoDupChave, setValidandoNaoDupChave] = useState<string | null>(null);
+  const [justificativaNaoDup, setJustificativaNaoDup] = useState("");
 
   // Modal Catálogo
   const [modalCatalogoItem, setModalCatalogoItem] = useState<ItemConsolidadoDetalhe | null>(null);
@@ -133,6 +137,7 @@ export default function EditorItensConsolidacao({
   const [apenasCategoriaAtual, setApenasCategoriaAtual] = useState(true);
   const [catalogoSelecionadoId, setCatalogoSelecionadoId] = useState("");
   const [justificativaCatalogo, setJustificativaCatalogo] = useState("");
+  const [cienteCatalogo, setCienteCatalogo] = useState(false);
 
   // Modal Editar / Unificar
   const [modalEditarItem, setModalEditarItem] = useState<ItemConsolidadoDetalhe | null>(null);
@@ -140,10 +145,12 @@ export default function EditorItensConsolidacao({
   const [novaQuantidade, setNovaQuantidade] = useState("");
   const [unificadoDeOutro, setUnificadoDeOutro] = useState(false);
   const [justificativaEdicao, setJustificativaEdicao] = useState("");
+  const [cienteEdicao, setCienteEdicao] = useState(false);
 
   // Modal Excluir / Restaurar
   const [modalExcluirItem, setModalExcluirItem] = useState<ItemConsolidadoDetalhe | null>(null);
   const [justificativaExclusao, setJustificativaExclusao] = useState("");
+  const [cienteExclusao, setCienteExclusao] = useState(false);
   const [modalRestaurarItem, setModalRestaurarItem] = useState<ItemConsolidadoDetalhe | null>(null);
   const [justificativaRestauracao, setJustificativaRestauracao] = useState("");
 
@@ -169,7 +176,11 @@ export default function EditorItensConsolidacao({
     }
     const duplicados = new Map<string, ItemConsolidadoDetalhe[]>();
     for (const [k, lista] of mapa.entries()) {
-      if (lista.length > 1) duplicados.set(k, lista);
+      // Se o grupo já foi auditado e validado como "NÃO é duplicata" em todas as ocorrências, não alerta mais
+      const jaValidadoComoDistinto = lista.every((x) => Boolean(x.duplicidadeValidadaEm));
+      if (lista.length > 1 && !jaValidadoComoDistinto) {
+        duplicados.set(k, lista);
+      }
     }
     return duplicados;
   }, [itensAtivos]);
@@ -381,21 +392,37 @@ export default function EditorItensConsolidacao({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setDuplicidadeInspecionada("ALL")}
+              onClick={() => {
+                setDuplicidadeInspecionada("ALL");
+                setValidandoNaoDupChave(null);
+              }}
               className="rounded-lg bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800"
             >
               🔍 Inspecionar duplicidades
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAba("ajustes");
-                setSomenteDuplicidades(true);
-              }}
-              className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
-            >
-              Filtrar na tabela
-            </button>
+            {somenteDuplicidades ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSomenteDuplicidades(false);
+                  setFiltroItens("");
+                }}
+                className="rounded-lg bg-slate-800 px-2.5 py-1 font-semibold text-white hover:bg-slate-900"
+              >
+                ✕ Mostrar todos os itens
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAba("ajustes");
+                  setSomenteDuplicidades(true);
+                }}
+                className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Filtrar na tabela
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -524,17 +551,25 @@ export default function EditorItensConsolidacao({
                 placeholder="Filtrar por descrição, unidade demandante, setor ou nº DFD..."
                 className="w-full sm:w-96 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-[#003366] focus:outline-none"
               />
-              {gruposDuplicidadeUnidade.size > 0 && (
+              {gruposDuplicidadeUnidade.size > 0 && !somenteDuplicidades && (
                 <button
                   type="button"
-                  onClick={() => setSomenteDuplicidades((v) => !v)}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                    somenteDuplicidades
-                      ? "border-amber-600 bg-amber-600 text-white"
-                      : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                  }`}
+                  onClick={() => setSomenteDuplicidades(true)}
+                  className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
                 >
                   ⚠️ Somente possíveis duplicidades ({gruposDuplicidadeUnidade.size})
+                </button>
+              )}
+              {(somenteDuplicidades || filtroItens.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSomenteDuplicidades(false);
+                    setFiltroItens("");
+                  }}
+                  className="rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 transition"
+                >
+                  ✕ Limpar filtro / Mostrar todos os itens
                 </button>
               )}
             </div>
@@ -667,6 +702,7 @@ export default function EditorItensConsolidacao({
                                   setApenasCategoriaAtual(true);
                                   setCatalogoSelecionadoId("");
                                   setJustificativaCatalogo("");
+                                  setCienteCatalogo(false);
                                 }}
                                 className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
                                 title="Padronizar vinculando a um item do Catálogo (atualiza o valor unitário de referência)"
@@ -682,6 +718,7 @@ export default function EditorItensConsolidacao({
                                   setNovaQuantidade(String(it.quantidade));
                                   setUnificadoDeOutro(false);
                                   setJustificativaEdicao("");
+                                  setCienteEdicao(false);
                                 }}
                                 className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                                 title="Editar descrição/especificação, unificar com outro item ou ajustar quantidade"
@@ -694,6 +731,7 @@ export default function EditorItensConsolidacao({
                                 onClick={() => {
                                   setModalExcluirItem(it);
                                   setJustificativaExclusao("");
+                                  setCienteExclusao(false);
                                 }}
                                 className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
                                 title="Retirar item da licitação mediante justificativa obrigatória"
@@ -856,7 +894,7 @@ export default function EditorItensConsolidacao({
                             <strong>{formatarQuantidade(somaQtd)} un.</strong> ({brl(somaVal)})
                           </div>
                         </div>
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {dfdsDistintos === 1 ? (
                             <span className="rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[10px] font-semibold text-red-800">
                               Mesmo DFD (alta chance de duplicidade)
@@ -876,8 +914,75 @@ export default function EditorItensConsolidacao({
                               Setores internos distintos ({setoresDistintos})
                             </span>
                           )}
+                          {podeEditar && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setValidandoNaoDupChave(chave);
+                                setJustificativaNaoDup(
+                                  `Confirmado pelo Setor Técnico: pedidos distintos e legítimos na unidade ${primeiro.unidadeNome}, mantidos integralmente na contratação.`,
+                                );
+                              }}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 shadow-xs"
+                            >
+                              ✅ Confirmar que NÃO é duplicata (manter todos)
+                            </button>
+                          )}
                         </div>
                       </div>
+
+                      {validandoNaoDupChave === chave && (
+                        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 space-y-2 text-xs">
+                          <div className="font-semibold text-emerald-950">
+                            ✅ Manter todas as {lista.length} ocorrências na licitação (NÃO é
+                            duplicata)
+                          </div>
+                          <p className="text-[11px] text-emerald-800">
+                            Nenhum item será excluído. Os quantitativos continuarão somados
+                            normalmente no DFD Consolidado, ETP e TR, o alerta de duplicidade será
+                            encerrado para este grupo e esta conferência ficará gravada na timeline.
+                          </p>
+                          <textarea
+                            rows={2}
+                            value={justificativaNaoDup}
+                            onChange={(e) => setJustificativaNaoDup(e.target.value)}
+                            className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setValidandoNaoDupChave(null)}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] text-slate-700"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isPending || justificativaNaoDup.trim().length < 5}
+                              onClick={() =>
+                                executarAcao(
+                                  () =>
+                                    validarNaoDuplicidadeGrupoAction({
+                                      consolidacaoId,
+                                      itens: lista.map((x) => ({ origem: x.origem, id: x.id })),
+                                      justificativa: justificativaNaoDup,
+                                    }),
+                                  "Conferência registrada na timeline: pedidos mantidos integralmente e alerta encerrado!",
+                                  () => {
+                                    setValidandoNaoDupChave(null);
+                                    if (gruposNoInspetor.length <= 1) {
+                                      setDuplicidadeInspecionada(null);
+                                    }
+                                  },
+                                )
+                              }
+                              className="rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              {isPending ? "Registrando..." : "Confirmar e Manter Todos"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 gap-2.5">
                         {lista.map((oc, idxOc) => {
@@ -954,6 +1059,7 @@ export default function EditorItensConsolidacao({
                                         setNovaQuantidade(String(oc.quantidade));
                                         setUnificadoDeOutro(false);
                                         setJustificativaEdicao("");
+                                        setCienteEdicao(false);
                                       }}
                                       className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                                     >
@@ -965,10 +1071,12 @@ export default function EditorItensConsolidacao({
                                         setDuplicidadeInspecionada(null);
                                         setModalExcluirItem(oc);
                                         setJustificativaExclusao(sugestaoJust);
+                                        setCienteExclusao(false);
                                       }}
+                                      title="Elimina apenas esta ocorrência da licitação (use somente se confirmar que é cópia duplicada)"
                                       className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                                     >
-                                      🗑 Retirar esta duplicata
+                                      🗑 Excluir este pedido (é duplicata)
                                     </button>
                                   </>
                                 )}
@@ -1086,6 +1194,28 @@ export default function EditorItensConsolidacao({
               />
             </div>
 
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+              <p>
+                <strong>⚠️ Consequência desta ação:</strong> se você padronizar este item pelo
+                catálogo, a licitação (DFD Consolidado, ETP e TR) passará a considerar o{" "}
+                <strong>novo item do catálogo e seu valor unitário de referência</strong> em
+                substituição ao pedido original. O histórico completo permanece registrado na
+                timeline.
+              </p>
+              <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cienteCatalogo}
+                  onChange={(e) => setCienteCatalogo(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Estou ciente de que a licitação adotará o novo item e o valor unitário de
+                  referência do catálogo.
+                </span>
+              </label>
+            </div>
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1097,7 +1227,10 @@ export default function EditorItensConsolidacao({
               <button
                 type="button"
                 disabled={
-                  isPending || !catalogoSelecionadoId || justificativaCatalogo.trim().length < 5
+                  isPending ||
+                  !catalogoSelecionadoId ||
+                  justificativaCatalogo.trim().length < 5 ||
+                  !cienteCatalogo
                 }
                 onClick={() =>
                   executarAcao(
@@ -1224,6 +1357,26 @@ export default function EditorItensConsolidacao({
               />
             </div>
 
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+              <p>
+                <strong>⚠️ Consequência desta ação:</strong> se você alterar este item, a licitação
+                (DFD Consolidado, ETP e TR) passará a considerar a{" "}
+                <strong>nova descrição e quantidade informadas</strong> em substituição ao texto
+                demandado originalmente. O histórico permanece na timeline.
+              </p>
+              <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cienteEdicao}
+                  onChange={(e) => setCienteEdicao(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Estou ciente de que a licitação considerará a nova descrição/quantidade informada.
+                </span>
+              </label>
+            </div>
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1237,7 +1390,8 @@ export default function EditorItensConsolidacao({
                 disabled={
                   isPending ||
                   novaDescricao.trim().length < 3 ||
-                  justificativaEdicao.trim().length < 5
+                  justificativaEdicao.trim().length < 5 ||
+                  !cienteEdicao
                 }
                 onClick={() =>
                   executarAcao(
@@ -1303,6 +1457,24 @@ export default function EditorItensConsolidacao({
               />
             </div>
 
+            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-950 space-y-2">
+              <p>
+                <strong>⚠️ Atenção às consequências:</strong> se você excluir/retirar este item, ele{" "}
+                <strong>NÃO será licitado</strong> e deixará de constar no DFD Consolidado, no ETP e
+                no Termo de Referência (ficando registrado na timeline do demandante como retirado
+                tecnicamente).
+              </p>
+              <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cienteExclusao}
+                  onChange={(e) => setCienteExclusao(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>Estou ciente de que este item NÃO será licitado.</span>
+              </label>
+            </div>
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1313,7 +1485,7 @@ export default function EditorItensConsolidacao({
               </button>
               <button
                 type="button"
-                disabled={isPending || justificativaExclusao.trim().length < 8}
+                disabled={isPending || justificativaExclusao.trim().length < 8 || !cienteExclusao}
                 onClick={() =>
                   executarAcao(
                     () =>

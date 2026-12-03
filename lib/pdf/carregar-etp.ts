@@ -21,6 +21,7 @@ export async function carregarEtpParaPdf(consolidacaoTecnicaId: string): Promise
         include: { dfd: { include: { unidade: true } } },
       },
       itensTecnicos: { where: { excluidoTecnicamente: false } },
+      itensEtp: { orderBy: { ordem: "asc" } },
       estudoTecnicoPreliminar: true,
     },
   });
@@ -50,6 +51,24 @@ export async function carregarEtpParaPdf(consolidacaoTecnicaId: string): Promise
     })),
   ]);
 
+  const mapaEtpSpec = new Map<string, string>();
+  for (const ie of consolidacao.itensEtp) {
+    if (ie.especificacaoCompleta?.trim() && ie.especificacaoCompleta.trim() !== ie.item.trim()) {
+      mapaEtpSpec.set(ie.item.trim().toLowerCase(), ie.especificacaoCompleta.trim());
+    }
+  }
+  const catSpecs = await prisma.itemCatalogo.findMany({
+    where: { ativo: true, descricaoTecnica: { not: null } },
+    select: { categoriaId: true, item: true, descricaoTecnica: true },
+  });
+  const mapaCatSpec = new Map<string, string>();
+  for (const c of catSpecs) {
+    if (!c.descricaoTecnica?.trim()) continue;
+    const norm = c.item.trim().toLowerCase();
+    mapaCatSpec.set(`${c.categoriaId}::${norm}`, c.descricaoTecnica.trim());
+    if (!mapaCatSpec.has(norm)) mapaCatSpec.set(norm, c.descricaoTecnica.trim());
+  }
+
   return {
     etp: {
       processoSEI: consolidacao.processoSEI,
@@ -74,13 +93,22 @@ export async function carregarEtpParaPdf(consolidacaoTecnicaId: string): Promise
       responsavelNome: etp.responsavelNome,
       responsavelMatricula: etp.responsavelMatricula,
       finalizadoEm: etp.finalizadoEm,
-      itens: itensAgrupados.map((it) => ({
-        nome: it.nome,
-        quantidade: it.quantidade,
-        valorUnit: it.valorUnit,
-        valorTotal: it.valorTotal,
-        demandantesTexto: it.demandantesTexto,
-      })),
+      itens: itensAgrupados.map((it) => {
+        const norm = it.nome.trim().toLowerCase();
+        const spec =
+          mapaEtpSpec.get(norm) ??
+          mapaCatSpec.get(`${consolidacao.categoriaId}::${norm}`) ??
+          mapaCatSpec.get(norm) ??
+          null;
+        return {
+          nome: it.nome,
+          especificacaoTecnica: spec,
+          quantidade: it.quantidade,
+          valorUnit: it.valorUnit,
+          valorTotal: it.valorTotal,
+          demandantesTexto: it.demandantesTexto,
+        };
+      }),
     },
   };
 }

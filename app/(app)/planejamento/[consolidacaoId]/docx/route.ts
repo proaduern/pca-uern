@@ -26,18 +26,27 @@ export async function GET(
 
   const itensParaDocx =
     itensEtp.length > 0
-      ? itensEtp.map((it, idx) => ({
-          numeroItem: idx + 1,
-          descricao: it.item,
-          quantidade: it.quantidade,
-          valorUnitarioEstimado: it.valorUnitarioEstimado,
-          valorTotalEstimado: it.valorTotalEstimado,
-          divisivel: it.divisivel,
-          unidadesDemandantes: it.unidadesDemandantes,
-        }))
+      ? itensEtp.map((it, idx) => {
+          const spec =
+            it.especificacaoCompleta?.trim() &&
+            it.especificacaoCompleta.trim() !== it.item.trim()
+              ? `\nEspecificação técnica: ${it.especificacaoCompleta.trim()}`
+              : "";
+          return {
+            numeroItem: idx + 1,
+            descricao: `${it.item}${spec}`,
+            quantidade: it.quantidade,
+            valorUnitarioEstimado: it.valorUnitarioEstimado,
+            valorTotalEstimado: it.valorTotalEstimado,
+            divisivel: it.divisivel,
+            unidadesDemandantes: it.unidadesDemandantes,
+          };
+        })
       : tr.itens.map((it, idx) => ({
           numeroItem: idx + 1,
-          descricao: it.nome,
+          descricao: it.especificacaoTecnica
+            ? `${it.nome}\nEspecificação técnica: ${it.especificacaoTecnica}`
+            : it.nome,
           quantidade: it.quantidade ?? 1,
           valorUnitarioEstimado: it.valorUnit ?? (it.quantidade ? it.valorTotal / it.quantidade : it.valorTotal),
           valorTotalEstimado: it.valorTotal,

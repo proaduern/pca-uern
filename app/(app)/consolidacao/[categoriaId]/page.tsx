@@ -241,6 +241,7 @@ export default async function ConsolidacaoCategoriaPage({
           fallbackCategoria: categoria.consolidarPorObjeto ? null : categoria.codigoPcaPadrao,
         }),
         totalItens: c._count.itensDfd + c._count.itensTecnicos,
+        dfdEditadoEm: c.dfdEditadoEm?.toISOString() ?? null,
         statusEtp: c.estudoTecnicoPreliminar?.status ?? null,
         statusRiscos: c.analiseRiscos?.status ?? null,
         statusImr: c.instrumentoMedicaoResultado?.status ?? null,

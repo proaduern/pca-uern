@@ -82,6 +82,12 @@ export default async function CatalogoPage() {
               { value: "CONSUMO", label: "Consumo" },
             ],
           },
+          {
+            name: "descricaoTecnica",
+            label: "Descrição / Especificação técnica detalhada (opcional — aparece no ETP/TR e sob clique no DFD)",
+            textarea: true,
+            placeholder: "Ex.: Dimensões, material de fabricação, requisitos mínimos, garantia técnica...",
+          },
         ]}
       />
 
@@ -103,6 +109,7 @@ export default async function CatalogoPage() {
           categoriaId: it.categoriaId,
           categoriaNome: it.categoria.nome,
           item: it.item,
+          descricaoTecnica: it.descricaoTecnica ?? null,
           valor: Number(it.valor),
           tipoBem: it.tipoBem,
           liberadoCotaGeralParaOP: it.liberadoCotaGeralParaOP,

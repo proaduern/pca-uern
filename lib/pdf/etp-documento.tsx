@@ -523,7 +523,16 @@ export function EtpDocumento({
                 {etp.itens.map((it, idx) => (
                   <View key={idx} style={styles.tableRow}>
                     <Text style={[styles.tdCell, { width: "6%", textAlign: "center" }]}>{idx + 1}</Text>
-                    <Text style={[styles.tdCell, { width: "34%" }]}>{it.nome}</Text>
+                    <View style={[styles.tdCell, { width: "34%" }]}>
+                      <Text style={{ fontWeight: it.especificacaoTecnica ? "bold" : "normal" }}>
+                        {it.nome}
+                      </Text>
+                      {it.especificacaoTecnica ? (
+                        <Text style={{ fontSize: 6.5, color: "#4B5563", marginTop: 2 }}>
+                          Especificação: {it.especificacaoTecnica}
+                        </Text>
+                      ) : null}
+                    </View>
                     <Text style={[styles.tdCell, { width: "26%", fontSize: 6.8 }]}>
                       {it.demandantesTexto || "—"}
                     </Text>

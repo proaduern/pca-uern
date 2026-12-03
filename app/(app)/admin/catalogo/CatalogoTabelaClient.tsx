@@ -17,6 +17,7 @@ export interface ItemCatalogoLinha {
   categoriaId: string;
   categoriaNome: string;
   item: string;
+  descricaoTecnica?: string | null;
   valor: number;
   tipoBem: "CONSUMO" | "PERMANENTE";
   liberadoCotaGeralParaOP: boolean;
@@ -319,7 +320,19 @@ export default function CatalogoTabelaClient({
             {filtrados.map((it) => (
               <tr key={it.id} className="hover:bg-slate-50/70">
                 <td className="px-4 py-2 text-slate-600">{it.categoriaNome}</td>
-                <td className="px-4 py-2 text-slate-900">{it.item}</td>
+                <td className="px-4 py-2 text-slate-900">
+                  <div>{it.item}</div>
+                  {it.descricaoTecnica && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-[11px] font-medium text-[#003366] hover:underline">
+                        Ver especificação técnica cadastrada
+                      </summary>
+                      <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-600">
+                        {it.descricaoTecnica}
+                      </p>
+                    </details>
+                  )}
+                </td>
                 <td className="px-4 py-2 text-slate-600 whitespace-nowrap">{brl(it.valor)}</td>
                 <td className="px-4 py-2">
                   <span
@@ -362,6 +375,7 @@ export default function CatalogoTabelaClient({
                         id: it.id,
                         categoriaId: it.categoriaId,
                         item: it.item,
+                        descricaoTecnica: it.descricaoTecnica ?? null,
                         valor: it.valor,
                         tipoBem: it.tipoBem,
                       }}

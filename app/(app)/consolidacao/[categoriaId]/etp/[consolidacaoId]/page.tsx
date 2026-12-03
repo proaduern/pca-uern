@@ -11,9 +11,11 @@ import EtpForm from "./EtpForm";
 import BannerDiligenciaAgente from "./BannerDiligenciaAgente";
 import IniciarDocumentoBotao from "../../../../IniciarDocumentoBotao";
 import { criarEtpAction } from "@/lib/actions/etp-riscos";
+import { obterOuInicializarItensEtp } from "@/lib/itens-etp";
 import EditorItensConsolidacao, {
   type ItemConsolidadoDetalhe,
 } from "../../EditorItensConsolidacao";
+import EspecificacoesItensEtpClient from "./EspecificacoesItensEtpClient";
 
 export default async function EtpPage({
   params,
@@ -127,6 +129,7 @@ export default async function EtpPage({
       excluidoTecnicamente: it.excluidoTecnicamente,
       exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
       exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+      duplicidadeValidadaEm: it.duplicidadeValidadaEm?.toISOString() ?? null,
     })),
     ...consolidacao.itensTecnicos.map((it) => ({
       id: it.id,
@@ -147,6 +150,7 @@ export default async function EtpPage({
       excluidoTecnicamente: it.excluidoTecnicamente,
       exclusaoJustificativa: it.exclusaoTecnicaJustificativa,
       exclusaoEm: it.exclusaoTecnicaEm?.toISOString() ?? null,
+      duplicidadeValidadaEm: it.duplicidadeValidadaEm?.toISOString() ?? null,
     })),
   ];
   const itensAtivosDetalhes = todosDetalhes.filter((i) => !i.excluidoTecnicamente);
@@ -162,6 +166,43 @@ export default async function EtpPage({
     categoriaId: c.categoriaId,
     categoriaNome: c.categoria.nome,
   }));
+
+  const itensEtp = await obterOuInicializarItensEtp(consolidacaoId);
+  const mapaCatalogoPorChave = new Map<
+    string,
+    { id: string; descricaoTecnica: string | null }
+  >();
+  for (const c of itensCatalogoRaw) {
+    const norm = c.item.trim().toLowerCase();
+    mapaCatalogoPorChave.set(`${c.categoriaId}::${norm}`, {
+      id: c.id,
+      descricaoTecnica: c.descricaoTecnica ?? null,
+    });
+    if (!mapaCatalogoPorChave.has(norm)) {
+      mapaCatalogoPorChave.set(norm, {
+        id: c.id,
+        descricaoTecnica: c.descricaoTecnica ?? null,
+      });
+    }
+  }
+
+  const itensEtpParaCards = itensEtp.map((it) => {
+    const norm = it.item.trim().toLowerCase();
+    const matchCat =
+      mapaCatalogoPorChave.get(`${categoriaId}::${norm}`) ??
+      mapaCatalogoPorChave.get(norm) ??
+      null;
+    return {
+      id: it.id,
+      ordem: it.ordem,
+      item: it.item,
+      especificacaoCompleta: it.especificacaoCompleta,
+      descricaoCatalogoAtual: matchCat?.descricaoTecnica ?? null,
+      existeNoCatalogo: Boolean(matchCat),
+      quantidade: it.quantidade,
+      unidadesDemandantes: it.unidadesDemandantes,
+    };
+  });
 
   const exibirImr =
     consolidacao.categoria.tipo === "SERVICO" ||
@@ -198,16 +239,27 @@ export default async function EtpPage({
             href={`/consolidacao/${categoriaId}/dfd/${consolidacaoId}`}
             className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            ✏️ Editar DFD Consolidado
+            {consolidacao.dfdEditadoEm ? "✏️ Editar DFD Consolidado ✓" : "✏️ Editar / Conferir DFD"}
           </Link>
-          <a
-            href={`/consolidacao/${categoriaId}/dfd/${consolidacaoId}/pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-xl border border-[#003366] bg-white px-3 py-2 text-xs font-semibold text-[#003366] hover:bg-slate-50"
-          >
-            📄 Baixar DFD Consolidado (PDF)
-          </a>
+          {consolidacao.dfdEditadoEm ? (
+            <a
+              href={`/consolidacao/${categoriaId}/dfd/${consolidacaoId}/pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl border border-[#003366] bg-white px-3 py-2 text-xs font-semibold text-[#003366] hover:bg-slate-50"
+            >
+              📄 Baixar DFD Consolidado (PDF)
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Conclua primeiro a edição/conferência em 'Editar / Conferir DFD' para liberar o PDF."
+              className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-medium text-slate-400 cursor-not-allowed"
+            >
+              📄 DFD Consolidado (PDF) — conclua a edição
+            </button>
+          )}
         </div>
       </div>
 
@@ -231,6 +283,12 @@ export default async function EtpPage({
         itensAgrupados={itensAgrupados}
         catalogoOpcoes={catalogoOpcoes}
         tituloSecao="Itens Consolidados objeto da licitação — anexo automático do ETP / TR"
+      />
+
+      <EspecificacoesItensEtpClient
+        consolidacaoId={consolidacaoId}
+        itens={itensEtpParaCards}
+        podeEditar={podeEditarItens}
       />
 
       {!consolidacao.estudoTecnicoPreliminar ? (

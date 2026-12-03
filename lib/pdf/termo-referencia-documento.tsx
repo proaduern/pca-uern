@@ -47,7 +47,9 @@ export function TermoReferenciaDocumento({
   const itensDesdobrados = desdobrarItensComRegramentoMpe(
     tr.itens.map((it, idx) => ({
       numeroItem: idx + 1,
-      descricao: it.nome,
+      descricao: it.especificacaoTecnica
+        ? `${it.nome}\nEspecificação técnica: ${it.especificacaoTecnica}`
+        : it.nome,
       quantidade: it.quantidade ?? 1,
       valorUnitarioEstimado: it.valorUnit ?? (it.quantidade ? it.valorTotal / it.quantidade : it.valorTotal),
       valorTotalEstimado: it.valorTotal,
