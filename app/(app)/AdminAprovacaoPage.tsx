@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
 import PendentesTabela from "./PendentesTabela";
 import HistoricoAprovacaoTabela from "./HistoricoAprovacaoTabela";
 import { AlertCircle, RefreshCw, ArrowRightLeft } from "lucide-react";
@@ -6,7 +7,19 @@ import Link from "next/link";
 
 export default async function AdminAprovacaoPage() {
   try {
-    const [pendentes, historico, totalPendentesDistribuicao] = await Promise.all([
+    const pcaAtivo = await prisma.pca.findFirst({
+      where: { ativo: true },
+      orderBy: { ano: "desc" },
+    });
+    const pcaAno = pcaAtivo?.ano ?? new Date().getFullYear() + 1;
+
+    const [
+      pendentes,
+      historico,
+      itensPendentesEncaminhamento,
+      consolidacoesPendentesEncaminhamento,
+      totalDevolvidasProad,
+    ] = await Promise.all([
       prisma.dfd.findMany({
         where: { status: "AGUARDANDO_APROVACAO" },
         include: {
@@ -39,25 +52,84 @@ export default async function AdminAprovacaoPage() {
         orderBy: { updatedAt: "desc" },
         take: 30,
       }),
-      prisma.dfd.count({
-        where: { status: "APROVADO", statusEncaminhamento: "PENDENTE_DISTRIBUICAO" },
+      prisma.itemDfd.findMany({
+        where: {
+          consolidacaoTecnicaId: null,
+          dfd: { ano: pcaAno, status: "APROVADO" },
+          categoria: { ativa: true, fluxoContinuo: false, ignoraPCA: false },
+        },
+        include: {
+          categoria: { include: { setorTecnico: { select: { id: true, nome: true } } } },
+          dfd: { include: { unidade: { select: { nome: true } } } },
+        },
+      }),
+      prisma.consolidacaoTecnica.count({
+        where: { pcaAno, statusEncaminhamento: "PENDENTE_ENCAMINHAMENTO" },
+      }),
+      prisma.consolidacaoTecnica.count({
+        where: { pcaAno, statusEncaminhamento: "DEVOLVIDO_PROAD" },
       }),
     ]);
 
+    const linhasPendentesCompiladas = compilarLinhasPcaAno(
+      itensPendentesEncaminhamento.map((it) => ({
+        id: it.id,
+        dfdId: it.dfdId,
+        dfdDescricaoSumaria: it.dfd.descricaoSumaria,
+        dfdIdSeiOrigem: it.idSeiDfdOrigem ?? it.dfd.idSeiDfdOrigem,
+        dfdProcessoSeiOrigem: it.processoSeiOrigem ?? it.dfd.processoSeiOrigem,
+        dfdTipoDemanda: it.dfd.tipoDemanda,
+        dfdStatus: it.dfd.status,
+        unidadeNome: it.dfd.unidade.nome,
+        categoriaId: it.categoriaId,
+        categoriaNome: it.categoria.nome,
+        categoriaTipo: it.categoria.tipo,
+        categoriaClassificacaoRubrica: it.categoria.classificacaoRubrica,
+        categoriaConsolidarPorObjeto: it.categoria.consolidarPorObjeto,
+        categoriaCodigoPcaPadrao: it.categoria.codigoPcaPadrao,
+        setorTecnicoId: it.categoria.setorTecnicoId,
+        setorTecnicoNome: it.categoria.setorTecnico?.nome ?? "Sem setor padrão",
+        enquadramento: it.enquadramento,
+        valorTotal: Number(it.valorTotal),
+        codigoPncpReferencia: it.codigoPncpReferencia,
+        consolidacaoCodigoPca: null,
+      })),
+    );
+
+    const totalPendentesDistribuicao =
+      linhasPendentesCompiladas.length + consolidacoesPendentesEncaminhamento;
+    const exibirBannerEncaminhamento =
+      totalPendentesDistribuicao > 0 || totalDevolvidasProad > 0;
+
     return (
       <div className="space-y-6">
-        {totalPendentesDistribuicao > 0 && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        {exibirBannerEncaminhamento && (
+          <div
+            className={`flex flex-col gap-3 rounded-2xl border p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between ${
+              totalDevolvidasProad > 0
+                ? "border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50"
+                : "border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50"
+            }`}
+          >
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#003366] text-white">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${
+                  totalDevolvidasProad > 0 ? "bg-amber-600" : "bg-[#003366]"
+                }`}
+              >
                 <ArrowRightLeft className="h-5 w-5" />
               </div>
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
-                  {totalPendentesDistribuicao} demanda(s) aprovada(s) aguardando distribuição
+                  {totalPendentesDistribuicao > 0 && totalDevolvidasProad > 0
+                    ? `${totalPendentesDistribuicao} demanda(s) compilada(s) aguardando encaminhamento e ${totalDevolvidasProad} devolvida(s) por Setores Técnicos`
+                    : totalDevolvidasProad > 0
+                      ? `${totalDevolvidasProad} demanda(s) devolvida(s) por Setores Técnicos aguardando redistribuição`
+                      : `${totalPendentesDistribuicao} demanda(s) compilada(s) do PCA ${pcaAno} aguardando encaminhamento`}
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Etapa intermediária: confirme o encaminhamento para os Setores Técnicos padrão ou comissões especiais.
+                  Confirme ou ajuste o encaminhamento por demanda compilada do PCA para os Setores
+                  Técnicos responsáveis.
                 </p>
               </div>
             </div>
@@ -65,7 +137,7 @@ export default async function AdminAprovacaoPage() {
               href="/admin/encaminhamento"
               className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#003366] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#002244] transition"
             >
-              <span>Distribuir Demandas</span>
+              <span>Encaminhamento aos Setores</span>
               <ArrowRightLeft className="h-3.5 w-3.5" />
             </Link>
           </div>

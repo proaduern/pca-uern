@@ -70,8 +70,16 @@ function labelEnquadramento(enq?: string | null): string {
   return ENQUADRAMENTO_LABEL[enq] ?? enq;
 }
 
-function chaveDuplicidadeUnidade(unidadeNome: string, nomeItem: string): string {
-  return `${unidadeNome.trim().toLowerCase()}||${nomeItem.trim().toLowerCase()}`;
+function chaveDuplicidadeSetor(
+  unidadeNome: string,
+  setorSolicitante: string | null | undefined,
+  nomeItem: string,
+): string {
+  const unid = unidadeNome.trim().toLowerCase().replace(/\s+/g, " ");
+  const setorRaw = (setorSolicitante ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const setor = setorRaw && setorRaw !== unid ? setorRaw : "";
+  const item = nomeItem.trim().toLowerCase().replace(/\s+/g, " ");
+  return `${unid}||${setor}||${item}`;
 }
 
 export default function EditorItensConsolidacao({
@@ -149,11 +157,12 @@ export default function EditorItensConsolidacao({
     [itensAgrupados],
   );
 
-  // Mapeia grupos onde a MESMA unidade demandou o MESMO item 2+ vezes
+  // Mapeia grupos onde o MESMO demandante + MESMO setor solicitante/interno demandou o MESMO item 2+ vezes
+  // (subsetores diferentes dentro da mesma unidade, ex.: Geografia vs Biblioteca, NÃO acusam duplicidade)
   const gruposDuplicidadeUnidade = useMemo(() => {
     const mapa = new Map<string, ItemConsolidadoDetalhe[]>();
     for (const it of itensAtivos) {
-      const k = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+      const k = chaveDuplicidadeSetor(it.unidadeNome, it.setorSolicitante, it.nome);
       const lista = mapa.get(k) ?? [];
       lista.push(it);
       mapa.set(k, lista);
@@ -197,7 +206,7 @@ export default function EditorItensConsolidacao({
     const q = filtroItens.trim().toLowerCase();
     const filtrados = itensAtivos.filter((it) => {
       if (somenteDuplicidades) {
-        const k = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+        const k = chaveDuplicidadeSetor(it.unidadeNome, it.setorSolicitante, it.nome);
         if (!gruposDuplicidadeUnidade.has(k)) return false;
       }
       if (!q) return true;
@@ -365,9 +374,9 @@ export default function EditorItensConsolidacao({
       {gruposDuplicidadeUnidade.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
           <span>
-            ⚠️ Foram detectados <strong>{gruposDuplicidadeUnidade.size}</strong> caso(s) em que a{" "}
-            <strong>mesma unidade demandante</strong> lançou o mesmo item mais de uma vez (pode ser
-            duplicidade ou pedidos de setores internos / fontes distintas).
+            ⚠️ Foram detectados <strong>{gruposDuplicidadeUnidade.size}</strong> caso(s) em que o{" "}
+            <strong>mesmo demandante e mesmo setor solicitante</strong> lançou o mesmo item mais de
+            uma vez (pedidos de subsetores distintos não disparam alerta).
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -589,7 +598,11 @@ export default function EditorItensConsolidacao({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {itensAtivosFiltradosEOrdenados.map((it) => {
-                  const chaveDup = chaveDuplicidadeUnidade(it.unidadeNome, it.nome);
+                  const chaveDup = chaveDuplicidadeSetor(
+                    it.unidadeNome,
+                    it.setorSolicitante,
+                    it.nome,
+                  );
                   const ocorrenciasDup = gruposDuplicidadeUnidade.get(chaveDup);
 
                   return (
@@ -612,9 +625,9 @@ export default function EditorItensConsolidacao({
                               type="button"
                               onClick={() => setDuplicidadeInspecionada(chaveDup)}
                               className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-950 border border-amber-400 hover:bg-amber-200 transition cursor-pointer"
-                              title="Clique para comparar todas as ocorrências deste item nesta unidade"
+                              title="Clique para comparar todas as ocorrências deste item neste mesmo demandante/setor"
                             >
-                              ⚠️ Possível duplicidade nesta unidade ({ocorrenciasDup.length}x) —
+                              ⚠️ Possível duplicidade neste setor ({ocorrenciasDup.length}x) —
                               clique para comparar
                             </button>
                           )}
@@ -830,8 +843,16 @@ export default function EditorItensConsolidacao({
                         <div>
                           <div className="text-xs font-bold text-slate-900">{primeiro.nome}</div>
                           <div className="text-[11px] text-slate-600">
-                            Unidade: <strong>{primeiro.unidadeNome}</strong> •{" "}
-                            <strong>{lista.length} ocorrências</strong> • Soma:{" "}
+                            Unidade: <strong>{primeiro.unidadeNome}</strong>
+                            {primeiro.setorSolicitante &&
+                            primeiro.setorSolicitante.trim().toLowerCase() !==
+                              primeiro.unidadeNome.trim().toLowerCase() ? (
+                              <>
+                                {" "}
+                                • Setor: <strong>{primeiro.setorSolicitante}</strong>
+                              </>
+                            ) : null}{" "}
+                            • <strong>{lista.length} ocorrências</strong> • Soma:{" "}
                             <strong>{formatarQuantidade(somaQtd)} un.</strong> ({brl(somaVal)})
                           </div>
                         </div>
