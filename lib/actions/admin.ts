@@ -13,6 +13,7 @@ import {
 } from "@/lib/cota";
 import { brl } from "@/lib/formato";
 import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
+import { normalizarListaCodigosPncp } from "@/lib/agrupar-itens-consolidacao";
 import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
 import {
   ANO_MINIMO_GERACAO_RECORRENTES,
@@ -663,10 +664,23 @@ export async function salvarCodigoPcaAction(
 ) {
   await exigirAdmin();
   const limpo = codigo.trim() || null;
+  const listaCodigos = normalizarListaCodigosPncp(limpo);
   const cons = await prisma.consolidacaoTecnica.update({
     where: { id: consolidacaoId },
-    data: { codigoPca: limpo },
+    data: {
+      codigoPca: limpo,
+      codigosPncp: listaCodigos,
+    },
+    include: {
+      categoria: { select: { id: true, tipo: true, consolidarPorObjeto: true } },
+    },
   });
+  if (cons.categoria.tipo === "MATERIAL" || !cons.categoria.consolidarPorObjeto) {
+    await prisma.itemDfd.updateMany({
+      where: { consolidacaoTecnicaId: consolidacaoId },
+      data: { codigoPncpReferencia: limpo },
+    });
+  }
   if (limpo) {
     await prisma.categoria.update({
       where: { id: cons.categoriaId },
@@ -674,6 +688,8 @@ export async function salvarCodigoPcaAction(
     });
   }
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/etp-riscos");
   revalidatePath("/admin/categorias");
   revalidatePath(`/consolidacao/${cons.categoriaId}`);
 }
@@ -684,6 +700,7 @@ export async function salvarCodigoPcaCategoriaAction(
 ) {
   await exigirAdmin();
   const limpo = codigo.trim() || null;
+  const listaCodigos = normalizarListaCodigosPncp(limpo);
   await prisma.categoria.update({
     where: { id: categoriaId },
     data: { codigoPcaPadrao: limpo },
@@ -692,10 +709,12 @@ export async function salvarCodigoPcaCategoriaAction(
   if (limpo) {
     await prisma.consolidacaoTecnica.updateMany({
       where: { categoriaId, OR: [{ codigoPca: null }, { codigoPca: "" }] },
-      data: { codigoPca: limpo },
+      data: { codigoPca: limpo, codigosPncp: listaCodigos },
     });
   }
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/etp-riscos");
   revalidatePath("/admin/categorias");
   revalidatePath(`/consolidacao/${categoriaId}`);
 }
@@ -708,6 +727,7 @@ export async function salvarCodigoPncpLinhaCompiladaAction(opts: {
 }) {
   await exigirAdmin();
   const limpo = opts.codigo.trim() || null;
+  const listaCodigos = normalizarListaCodigosPncp(limpo);
 
   if (opts.itensDfdIds.length > 0) {
     await prisma.itemDfd.updateMany({
@@ -732,7 +752,10 @@ export async function salvarCodigoPncpLinhaCompiladaAction(opts: {
     if (consIds.length > 0) {
       await prisma.consolidacaoTecnica.updateMany({
         where: { id: { in: consIds } },
-        data: { codigoPca: limpo },
+        data: {
+          codigoPca: limpo,
+          codigosPncp: listaCodigos,
+        },
       });
     }
   }
@@ -745,6 +768,8 @@ export async function salvarCodigoPncpLinhaCompiladaAction(opts: {
   }
 
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/etp-riscos");
   if (opts.categoriaIdPrincipal) {
     revalidatePath(`/consolidacao/${opts.categoriaIdPrincipal}`);
   }

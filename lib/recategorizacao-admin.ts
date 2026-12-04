@@ -205,8 +205,12 @@ export async function sincronizarMovimentacaoCategoriaItemTx(
 
   const nomeItem = it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)";
   let novaConsolidacaoId: string | null = null;
+  let codigoPncpDestino: string | null | undefined = undefined;
   let destinoRevertidoParaReencaminhamento = false;
   let destinoJaAvancadoVirouComplementar = false;
+
+  const destinoEhAgrupado =
+    novaCategoria.tipo === "MATERIAL" || !novaCategoria.consolidarPorObjeto;
 
   if (consOrigem) {
     const pcaAno = consOrigem.pcaAno;
@@ -236,14 +240,28 @@ export async function sincronizarMovimentacaoCategoriaItemTx(
     if (consDestinoAberta) {
       novaConsolidacaoId = consDestinoAberta.id;
       destinoRevertidoParaReencaminhamento = true;
+      if (destinoEhAgrupado) {
+        codigoPncpDestino =
+          consDestinoAberta.codigoPca?.trim() ||
+          novaCategoria.codigoPcaPadrao?.trim() ||
+          null;
+      }
     } else if (consolidacoesDestino.length > 0) {
       // Destino já tem ETP finalizado / licitação em andamento — nunca corrompe o processo em curso!
       novaConsolidacaoId = null;
       destinoJaAvancadoVirouComplementar = true;
+      if (destinoEhAgrupado) {
+        codigoPncpDestino = novaCategoria.codigoPcaPadrao?.trim() || null;
+      }
     } else {
       // Ainda não existe consolidação na categoria destino — vai para Pendentes de Encaminhamento
       novaConsolidacaoId = null;
+      if (destinoEhAgrupado) {
+        codigoPncpDestino = novaCategoria.codigoPcaPadrao?.trim() || null;
+      }
     }
+  } else if (destinoEhAgrupado) {
+    codigoPncpDestino = novaCategoria.codigoPcaPadrao?.trim() || null;
   }
 
   await tx.itemDfd.update({
@@ -251,6 +269,9 @@ export async function sincronizarMovimentacaoCategoriaItemTx(
     data: {
       categoriaId: novaCategoria.id,
       consolidacaoTecnicaId: novaConsolidacaoId,
+      ...(codigoPncpDestino !== undefined
+        ? { codigoPncpReferencia: codigoPncpDestino }
+        : {}),
       ...(params.novoItemCatalogoNome !== undefined
         ? { itemCatalogoNome: params.novoItemCatalogoNome }
         : {}),

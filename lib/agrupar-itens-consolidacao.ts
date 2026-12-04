@@ -118,6 +118,20 @@ export function agruparItensConsolidacao(
 }
 
 /**
+ * Normaliza uma string de códigos PNCP (separados por vírgula, ponto-e-vírgula,
+ * barra vertical ou quebra de linha) em um array único sem duplicatas nem vazios.
+ */
+export function normalizarListaCodigosPncp(raw?: string | null): string[] {
+  if (!raw) return [];
+  const set = new Set<string>();
+  for (const part of raw.split(/[,;|\n]+/)) {
+    const limpo = part.trim();
+    if (limpo) set.add(limpo);
+  }
+  return [...set];
+}
+
+/**
  * Extrai e normaliza todos os IDs PNCP distintos de uma consolidação (unindo `codigosPncp`,
  * `codigoPca` separado por vírgula/ponto-e-vírgula, `itensDfd[].codigoPncpReferencia` e
  * fallback opcional de categoria quando agrupada).
@@ -130,10 +144,8 @@ export function extrairCodigosPncpDistintos(params: {
 }): string[] {
   const set = new Set<string>();
   const addRaw = (raw?: string | null) => {
-    if (!raw) return;
-    for (const part of raw.split(/[,;|\n]+/)) {
-      const limpo = part.trim();
-      if (limpo) set.add(limpo);
+    for (const limpo of normalizarListaCodigosPncp(raw)) {
+      set.add(limpo);
     }
   };
   for (const c of params.codigosPncp ?? []) addRaw(c);
