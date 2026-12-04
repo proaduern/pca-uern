@@ -89,6 +89,7 @@ model Unidade {
   acessosEntregaVinculados   AcessoEntrega[]
   acessosGestorAtaVinculados AcessoGestorAta[]
   entregas                   Entrega[]
+  demandasRecorrentes        DemandaRecorrente[]
 }
 
 enum CotaTipo {
@@ -444,6 +445,7 @@ model Categoria {
 
   solicitacoesCatalogo             SolicitacaoCatalogo[]
   solicitacoesAutorizacaoCotaGeral SolicitacaoAutorizacaoCotaGeral[]
+  demandasRecorrentes              DemandaRecorrente[]
 }
 
 model ItemCatalogo {
@@ -634,6 +636,12 @@ model Dfd {
   statusEncaminhamento  StatusEncaminhamentoDfd @default(PENDENTE_DISTRIBUICAO)
   encaminhadoSetorEm    DateTime?
 
+  // Demandas recorrentes (geradas automaticamente em RASCUNHO ao abrir PCAs a partir de 2028)
+  demandaRecorrenteId   String?
+  demandaRecorrente     DemandaRecorrente? @relation(fields: [demandaRecorrenteId], references: [id], onDelete: SetNull)
+  geradoAutomaticamente Boolean            @default(false)
+  revisadoAposGeracao   Boolean            @default(true)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -641,6 +649,7 @@ model Dfd {
   solicitacoesAutorizacaoCotaGeral SolicitacaoAutorizacaoCotaGeral[]
 
   @@unique([unidadeId, ano, numero])
+  @@unique([ano, demandaRecorrenteId])
   @@index([unidadeId])
   @@index([status])
   @@index([ano])
@@ -648,6 +657,38 @@ model Dfd {
   @@index([criadoPorUsuarioId])
   @@index([statusEncaminhamento])
   @@index([setorTecnicoDestinoId])
+  @@index([demandaRecorrenteId])
+}
+
+enum ModoReplicacaoRecorrente {
+  OBJETO_VALOR
+  COPIAR_ITENS_DFD
+}
+
+model DemandaRecorrente {
+  id                  String                   @id @default(cuid())
+  ativo               Boolean                  @default(true)
+  categoriaId         String
+  categoria           Categoria                @relation(fields: [categoriaId], references: [id])
+  unidadeId           String
+  unidade             Unidade                  @relation(fields: [unidadeId], references: [id])
+  titulo              String
+  justificativaBase   String?                  @db.Text
+  tipoDemanda         TipoDemanda              @default(RENOVACAO)
+  enquadramentoPadrao Enquadramento            @default(GERAL)
+  modoReplicacao      ModoReplicacaoRecorrente @default(OBJETO_VALOR)
+  valorReferencia     Decimal?                 @db.Decimal(14, 2)
+  origemDfdId         String?
+  ordem               Int                      @default(0)
+  observacoes         String?                  @db.Text
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+
+  dfdsGerados Dfd[]
+
+  @@index([categoriaId])
+  @@index([unidadeId])
+  @@index([ativo])
 }
 
 enum TipoItemDfd {

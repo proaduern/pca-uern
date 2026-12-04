@@ -55,6 +55,7 @@ export default async function AppLayout({
       { href: "/admin/encaminhamento", label: "Encaminhamento aos Setores" },
       { href: "/admin/demandas", label: "Demandas" },
       { href: "/admin/pca", label: "PCA e Publicação PNCP" },
+      { href: "/admin/recorrentes", label: "Demandas Recorrentes" },
       { href: "/admin/consolidacao", label: "Resumo Orçamentário do PCA" },
       { href: "/admin/unidades", label: "Unidades Demandantes" },
       { href: "/admin/usuarios", label: "Usuários das Unidades" },

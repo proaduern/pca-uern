@@ -12,6 +12,7 @@ import {
 } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
 import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
+import { validarEnvioDfdRecorrente } from "@/lib/demandas-recorrentes";
 import {
   arredondarCentavos,
   calcularGastos,
@@ -392,7 +393,29 @@ export async function atualizarDadosGeraisDfdAction(
     formData,
   );
   if (resultado.erro) return resultado;
+  if (resultadoDfd.dfd.geradoAutomaticamente && !resultadoDfd.dfd.revisadoAposGeracao) {
+    await prisma.dfd.update({
+      where: { id: dfdId },
+      data: { revisadoAposGeracao: true },
+    });
+  }
   revalidatePath(`/dfd/${dfdId}`);
+  return {};
+}
+
+export async function confirmarRevisaoDfdRecorrenteAction(
+  dfdId: string,
+): Promise<ResultadoAcao> {
+  const sessao = await exigirUnidadeOuSetorInterno();
+  const ctx = await resolverContextoDfd(sessao);
+  const resultadoDfd = await obterDfdParaEdicao(dfdId, ctx, sessao);
+  if ("erro" in resultadoDfd) return { erro: resultadoDfd.erro };
+  await prisma.dfd.update({
+    where: { id: dfdId },
+    data: { revisadoAposGeracao: true },
+  });
+  revalidatePath(`/dfd/${dfdId}`);
+  revalidatePath("/");
   return {};
 }
 
@@ -801,6 +824,12 @@ export async function adicionarItemDfdAction(
     formData,
   );
   if (resultado.erro) return resultado;
+  if (resultadoDfd.dfd.geradoAutomaticamente && !resultadoDfd.dfd.revisadoAposGeracao) {
+    await prisma.dfd.update({
+      where: { id: dfdId },
+      data: { revisadoAposGeracao: true },
+    });
+  }
   revalidatePath(`/dfd/${dfdId}`);
   return {};
 }
@@ -1024,6 +1053,12 @@ export async function removerItemDfdAction(
   if ("erro" in resultadoDfd) return { erro: resultadoDfd.erro };
   const resultado = await processarRemocaoItem(dfdId, itemId);
   if (resultado.erro) return resultado;
+  if (resultadoDfd.dfd.geradoAutomaticamente && !resultadoDfd.dfd.revisadoAposGeracao) {
+    await prisma.dfd.update({
+      where: { id: dfdId },
+      data: { revisadoAposGeracao: true },
+    });
+  }
   revalidatePath(`/dfd/${dfdId}`);
   return {};
 }
@@ -1285,6 +1320,12 @@ export async function editarItemDfdAction(
     formData,
   );
   if (resultado.erro) return resultado;
+  if (resultadoDfd.dfd.geradoAutomaticamente && !resultadoDfd.dfd.revisadoAposGeracao) {
+    await prisma.dfd.update({
+      where: { id: dfdId },
+      data: { revisadoAposGeracao: true },
+    });
+  }
   revalidatePath(`/dfd/${dfdId}`);
   return {};
 }
@@ -1383,6 +1424,9 @@ export async function enviarParaAprovacaoAction(
   const { dfd } = resultadoDfd;
   const erroJanela = await verificarJanela(sessao.id, dfd.ano);
   if (erroJanela) return { erro: erroJanela };
+
+  const erroRecorrente = validarEnvioDfdRecorrente(dfd);
+  if (erroRecorrente) return { erro: erroRecorrente };
 
   const erroConteudo = validarConteudoParaEnvio(dfd);
   if (erroConteudo) return { erro: erroConteudo };
@@ -1534,6 +1578,9 @@ export async function enviarParaUnidadeAction(
   const { dfd } = resultadoDfd;
   const erroJanela = await verificarJanela(ctx.unidadeId, dfd.ano);
   if (erroJanela) return { erro: erroJanela };
+
+  const erroRecorrente = validarEnvioDfdRecorrente(dfd);
+  if (erroRecorrente) return { erro: erroRecorrente };
 
   const erroConteudo = validarConteudoParaEnvio(dfd);
   if (erroConteudo) return { erro: erroConteudo };

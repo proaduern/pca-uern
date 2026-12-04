@@ -123,9 +123,38 @@ export default async function DfdDetalhePage({
           {dfd.descricaoSumaria || "Novo DFD"}
         </h1>
         <p className="text-xs text-slate-400">DFD nº {numeroFormatado(dfd)}</p>
-        <span className="mt-1 inline-block rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
-          {dfd.status}
-        </span>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span className="inline-block rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
+            {dfd.status}
+          </span>
+          {dfd.geradoAutomaticamente && (
+            <span
+              className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${
+                dfd.revisadoAposGeracao
+                  ? "bg-sky-100 text-sky-800"
+                  : "bg-amber-100 text-amber-900"
+              }`}
+            >
+              {dfd.revisadoAposGeracao
+                ? "Demanda Recorrente (revisada)"
+                : "Demanda Recorrente — Revisar antes de enviar"}
+            </span>
+          )}
+        </div>
+        {dfd.geradoAutomaticamente && editavel && (
+          <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
+            <p className="font-semibold">
+              Demanda Recorrente gerada automaticamente para o PCA {dfd.ano}
+            </p>
+            <p className="mt-1 leading-relaxed text-sky-900">
+              Este rascunho foi pré-preenchido com os dados e itens de referência do PCA
+              anterior para evitar retrabalho e esquecimento. Confira e atualize
+              quantidades, valores estimados, datas e justificativa para {dfd.ano}. Caso
+              esta demanda não seja necessária neste exercício, você pode excluí-la
+              normalmente.
+            </p>
+          </div>
+        )}
         {dfd.status === "REPROVADO" && (
           <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
             Reprovado pela PROAD. Motivo: {dfd.motivoReprovacao}. Ajuste o que for necessário e
@@ -414,6 +443,8 @@ export default async function DfdDetalhePage({
               : undefined
           }
           podeReabrirParaSetor={modoUnidade && !!dfd.setorInternoId && !!dfd.enviadoParaUnidadeEm && editavel && permissaoEdicao}
+          geradoAutomaticamente={dfd.geradoAutomaticamente}
+          revisadoAposGeracao={dfd.revisadoAposGeracao}
         />
       )}
 

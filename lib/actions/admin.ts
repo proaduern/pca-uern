@@ -14,6 +14,10 @@ import {
 import { brl } from "@/lib/formato";
 import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
 import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
+import {
+  ANO_MINIMO_GERACAO_RECORRENTES,
+  gerarRascunhosRecorrentesParaPca,
+} from "@/lib/demandas-recorrentes";
 import type { ResultadoAcao } from "./tipos";
 
 // ---------------------------------------------------------------------------
@@ -808,12 +812,22 @@ export async function salvarLiberadoCotaGeralOPAction(
 // ---------------------------------------------------------------------------
 
 export async function criarOuAtualizarPcaAction(formData: FormData) {
-  await exigirAdmin();
+  const sessao = await exigirAdmin();
   const ano = Number(formData.get("ano"));
   const cotaGeral = Number(formData.get("cotaGeral") ?? 0);
   const cotaOP = Number(formData.get("cotaOP") ?? 0);
   const dataAbertura = String(formData.get("dataAbertura") ?? "");
   const dataFechamento = String(formData.get("dataFechamento") ?? "");
+  const gerarRecorrentesPresent = formData.get("gerarRecorrentes__present") === "1";
+  const gerarRecorrentesRaw = formData.get("gerarRecorrentes");
+  const deveGerarRecorrentes = gerarRecorrentesPresent
+    ? gerarRecorrentesRaw === "on" ||
+      gerarRecorrentesRaw === "true" ||
+      gerarRecorrentesRaw === "1"
+    : gerarRecorrentesRaw === null ||
+      gerarRecorrentesRaw === "on" ||
+      gerarRecorrentesRaw === "true" ||
+      gerarRecorrentesRaw === "1";
 
   if (!ano || !dataAbertura || !dataFechamento) {
     throw new Error("Preencha ano, data de abertura e data de fechamento.");
@@ -821,6 +835,11 @@ export async function criarOuAtualizarPcaAction(formData: FormData) {
   if (cotaOP > cotaGeral) {
     throw new Error("A cota OP não pode ser maior que a cota geral do PCA.");
   }
+
+  const pcaExistente = await prisma.pca.findUnique({
+    where: { ano },
+    select: { ano: true },
+  });
 
   await prisma.pca.upsert({
     where: { ano },
@@ -839,7 +858,13 @@ export async function criarOuAtualizarPcaAction(formData: FormData) {
     },
   });
 
+  // Só gera rascunhos recorrentes automaticamente ao criar um NOVO PCA a partir de 2028
+  if (!pcaExistente && ano >= ANO_MINIMO_GERACAO_RECORRENTES && deveGerarRecorrentes) {
+    await gerarRascunhosRecorrentesParaPca(ano, sessao.id);
+  }
+
   revalidatePath("/admin/pca");
+  revalidatePath("/admin/recorrentes");
 }
 
 /**

@@ -256,9 +256,24 @@ export default async function UnidadeDfdListPage({
                   <td className="px-4 py-2 text-slate-600">{d.itens.length}</td>
                   <td className="px-4 py-2 text-slate-600">{brl(total)}</td>
                   <td className="px-4 py-2">
-                    <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
-                      {STATUS_LABEL[d.status]}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">
+                        {STATUS_LABEL[d.status]}
+                      </span>
+                      {d.geradoAutomaticamente && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            !d.revisadoAposGeracao && d.status === "RASCUNHO"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-sky-100 text-sky-800"
+                          }`}
+                        >
+                          {!d.revisadoAposGeracao && d.status === "RASCUNHO"
+                            ? "Recorrente — Revisar"
+                            : "Recorrente"}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-2">
                     <Link

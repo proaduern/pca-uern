@@ -13,6 +13,7 @@ import {
   publicarPcaEEncaminharParaEtpAction,
   publicarPcaViaApiPncpAction,
 } from "@/lib/actions/minutas-juridico";
+import { sincronizarRecorrentesNoPcaAction } from "@/lib/actions/recorrentes";
 
 interface PcaResumo {
   ano: number;
@@ -24,6 +25,8 @@ interface PcaResumo {
   dataAberturaIso?: string;
   dataFechamentoIso?: string;
   dfdsAguardandoAprovacao?: number;
+  recorrentesAtivosTotal?: number;
+  recorrentesGeradosNoAno?: number;
 }
 
 export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
@@ -37,12 +40,16 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
     setSucesso(null);
     startTransition(async () => {
       try {
-        const res = (await fn()) as { erro?: string } | undefined;
+        const res = (await fn()) as { erro?: string; mensagem?: string } | undefined;
         if (res && typeof res === "object" && "erro" in res && res.erro) {
           setErro(res.erro);
           return;
         }
-        if (msgSucesso) setSucesso(msgSucesso);
+        if (res && typeof res === "object" && "mensagem" in res && res.mensagem) {
+          setSucesso(res.mensagem);
+        } else if (msgSucesso) {
+          setSucesso(msgSucesso);
+        }
         if (aoConcluir) aoConcluir();
       } catch (e) {
         setErro(e instanceof Error ? e.message : "Erro inesperado.");
@@ -92,6 +99,21 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
             {isPending
               ? "Aprovando DFDs..."
               : `Aprovar todos os ${pca.dfdsAguardandoAprovacao} DFDs aguardando aprovação`}
+          </button>
+        )}
+        {pca.ano >= 2028 && !pca.concluido && (pca.recorrentesAtivosTotal ?? 0) > 0 && (
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() =>
+              executar(() => sincronizarRecorrentesNoPcaAction(pca.ano))
+            }
+            className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-60"
+            title="Gera apenas os rascunhos recorrentes ativos que ainda não foram criados neste PCA (sem duplicar os existentes)."
+          >
+            {isPending
+              ? "Sincronizando..."
+              : `Sincronizar recorrentes (${pca.recorrentesGeradosNoAno ?? 0}/${pca.recorrentesAtivosTotal})`}
           </button>
         )}
         <label className="flex items-center gap-1">

@@ -47,6 +47,9 @@ const COLUNAS_DFD = [
   `"setorTecnicoDestinoId" TEXT`,
   `"statusEncaminhamento" TEXT DEFAULT 'PENDENTE_DISTRIBUICAO'`,
   `"encaminhadoSetorEm" TIMESTAMP(3)`,
+  `"demandaRecorrenteId" TEXT`,
+  `"geradoAutomaticamente" BOOLEAN NOT NULL DEFAULT false`,
+  `"revisadoAposGeracao" BOOLEAN NOT NULL DEFAULT true`,
 ];
 
 const COLUNAS_ITEM_TECNICO = [
@@ -324,6 +327,53 @@ export async function syncSchema() {
     await executarSilencioso(`
       CREATE INDEX IF NOT EXISTS "HistoricoAjusteItem_consolidacaoTecnicaId_idx"
       ON ${schemaPrefix}"HistoricoAjusteItem"("consolidacaoTecnicaId");
+    `);
+
+    await executarSilencioso(`
+      DO $$ BEGIN
+        CREATE TYPE ${schemaPrefix}"ModoReplicacaoRecorrente" AS ENUM ('OBJETO_VALOR', 'COPIAR_ITENS_DFD');
+      EXCEPTION WHEN duplicate_object THEN NULL;
+      END $$;
+    `);
+    await executarSilencioso(`
+      CREATE TABLE IF NOT EXISTS ${schemaPrefix}"DemandaRecorrente" (
+        "id" TEXT NOT NULL,
+        "ativo" BOOLEAN NOT NULL DEFAULT true,
+        "categoriaId" TEXT NOT NULL,
+        "unidadeId" TEXT NOT NULL,
+        "titulo" TEXT NOT NULL,
+        "justificativaBase" TEXT,
+        "tipoDemanda" ${schemaPrefix}"TipoDemanda" NOT NULL DEFAULT 'RENOVACAO',
+        "enquadramentoPadrao" ${schemaPrefix}"Enquadramento" NOT NULL DEFAULT 'GERAL',
+        "modoReplicacao" ${schemaPrefix}"ModoReplicacaoRecorrente" NOT NULL DEFAULT 'OBJETO_VALOR',
+        "valorReferencia" DECIMAL(14,2),
+        "origemDfdId" TEXT,
+        "ordem" INTEGER NOT NULL DEFAULT 0,
+        "observacoes" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "DemandaRecorrente_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "DemandaRecorrente_categoriaId_idx"
+      ON ${schemaPrefix}"DemandaRecorrente"("categoriaId");
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "DemandaRecorrente_unidadeId_idx"
+      ON ${schemaPrefix}"DemandaRecorrente"("unidadeId");
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "DemandaRecorrente_ativo_idx"
+      ON ${schemaPrefix}"DemandaRecorrente"("ativo");
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "Dfd_demandaRecorrenteId_idx"
+      ON ${schemaPrefix}"Dfd"("demandaRecorrenteId");
+    `);
+    await executarSilencioso(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "Dfd_ano_demandaRecorrenteId_key"
+      ON ${schemaPrefix}"Dfd"("ano", "demandaRecorrenteId");
     `);
   }
 

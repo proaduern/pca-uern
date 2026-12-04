@@ -10,6 +10,8 @@ interface Campo {
   step?: string;
   required?: boolean;
   checkbox?: boolean;
+  defaultChecked?: boolean;
+  colSpan2?: boolean;
   textarea?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
@@ -53,15 +55,22 @@ export default function FormularioSimples({
             key={c.name}
             className={
               c.checkbox
-                ? "flex items-center gap-2 pt-5"
-                : c.textarea
+                ? `flex items-center gap-2 ${c.colSpan2 ? "sm:col-span-2 pt-1" : "pt-5"}`
+                : c.textarea || c.colSpan2
                   ? "sm:col-span-2"
                   : ""
             }
           >
             {c.checkbox ? (
               <>
-                <input type="checkbox" name={c.name} id={c.name} className="h-4 w-4" />
+                <input type="hidden" name={`${c.name}__present`} value="1" />
+                <input
+                  type="checkbox"
+                  name={c.name}
+                  id={c.name}
+                  defaultChecked={c.defaultChecked}
+                  className="h-4 w-4"
+                />
                 <label htmlFor={c.name} className="text-sm text-slate-700">
                   {c.label}
                 </label>

@@ -12,6 +12,8 @@ import PcaAcoes from "./PcaAcoes";
 import CodigoPcaInput from "./CodigoPcaInput";
 import PcaBlocosCompiladosClient from "./PcaBlocosCompiladosClient";
 import { exigirAdminNaPagina } from "@/lib/auth";
+import { ANO_MINIMO_GERACAO_RECORRENTES } from "@/lib/demandas-recorrentes";
+import Link from "next/link";
 
 export default async function PcaPage() {
   await exigirAdminNaPagina();
@@ -22,6 +24,8 @@ export default async function PcaPage() {
     todosItensDfd,
     contagemDfdsPorAnoStatus,
     todosItensOpAuditoria,
+    totalRecorrentesAtivos,
+    recorrentesGeradosPorAno,
   ] = await Promise.all([
     prisma.pca.findMany({ orderBy: { ano: "desc" }, include: { excecoes: true } }),
     prisma.unidade.findMany({ orderBy: { nome: "asc" } }),
@@ -65,15 +69,29 @@ export default async function PcaPage() {
         },
       },
     }),
+    prisma.demandaRecorrente.count({ where: { ativo: true } }),
+    prisma.dfd.groupBy({
+      by: ["ano"],
+      where: { demandaRecorrenteId: { not: null } },
+      _count: { _all: true },
+    }),
   ]);
 
   const nomeUnidade = (id: string) => unidades.find((u) => u.id === id)?.nome ?? id;
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-slate-900">
-        PCA — Plano de Contratações Anual (Compilação e Prévia Consolidada)
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-semibold text-slate-900">
+          PCA — Plano de Contratações Anual (Compilação e Prévia Consolidada)
+        </h1>
+        <Link
+          href="/admin/recorrentes"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#003366]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#003366] shadow-xs hover:bg-slate-50"
+        >
+          Gerenciar Demandas Recorrentes ({totalRecorrentesAtivos} ativas)
+        </Link>
+      </div>
 
       <FormularioSimples
         action={criarOuAtualizarPcaAction}
@@ -84,6 +102,13 @@ export default async function PcaPage() {
           { name: "cotaOP", label: "Cota OP (R$)", type: "number", step: "0.01", required: true },
           { name: "dataAbertura", label: "Data de abertura", type: "date", required: true },
           { name: "dataFechamento", label: "Data de fechamento", type: "date", required: true },
+          {
+            name: "gerarRecorrentes",
+            label: `Gerar automaticamente em RASCUNHO as ${totalRecorrentesAtivos} demanda(s) recorrente(s) ativa(s) nas respectivas unidades (apenas ao abrir novos PCAs a partir de ${ANO_MINIMO_GERACAO_RECORRENTES})`,
+            checkbox: true,
+            defaultChecked: true,
+            colSpan2: true,
+          },
         ]}
       />
 
@@ -334,6 +359,9 @@ export default async function PcaPage() {
                   ? new Date(pca.dataFechamento).toISOString().slice(0, 10)
                   : "",
                 dfdsAguardandoAprovacao: dfdsAguardandoCount,
+                recorrentesAtivosTotal: totalRecorrentesAtivos,
+                recorrentesGeradosNoAno:
+                  recorrentesGeradosPorAno.find((r) => r.ano === pca.ano)?._count._all ?? 0,
               }}
             />
 
