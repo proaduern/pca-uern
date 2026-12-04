@@ -898,9 +898,10 @@ model ConsolidacaoTecnica {
   devolucaoJustificativa      String?
   devolvidoEm                 DateTime?
   devolvidoPorSetorNome       String?
-  devolucaoSetorSugeridoId    String?
-  devolucaoSetorSugeridoNome  String?
-  devolucaoParecerProad       String?
+  devolucaoSetorSugeridoId      String?
+  devolucaoSetorSugeridoNome    String?
+  devolucaoParecerProad         String?
+  motivoPendenciaEncaminhamento String?
 
   // Campos editáveis do DFD Consolidado (antes da geração do PDF)
   dfdDescricaoSumaria        String?

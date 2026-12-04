@@ -8,6 +8,7 @@ import {
   editarEspecificacaoItemConsolidacaoAction,
   excluirItemTecnicoConsolidacaoAction,
   padronizarItemPeloCatalogoConsolidacaoAction,
+  recategorizarItemAdminAction,
   restaurarItemTecnicoConsolidacaoAction,
   validarNaoDuplicidadeGrupoAction,
 } from "@/lib/actions/consolidacao";
@@ -89,6 +90,8 @@ export default function EditorItensConsolidacao({
   categoriaId,
   categoriaNome,
   podeEditar,
+  isAdmin = false,
+  categoriasDisponiveis = [],
   motivoBloqueio,
   itensAtivos,
   itensExcluidos,
@@ -101,6 +104,8 @@ export default function EditorItensConsolidacao({
   categoriaId: string;
   categoriaNome: string;
   podeEditar: boolean;
+  isAdmin?: boolean;
+  categoriasDisponiveis?: Array<{ id: string; nome: string; setorTecnicoNome: string | null }>;
   motivoBloqueio?: string | null;
   itensAtivos: ItemConsolidadoDetalhe[];
   itensExcluidos: ItemConsolidadoDetalhe[];
@@ -151,6 +156,12 @@ export default function EditorItensConsolidacao({
   const [modalExcluirItem, setModalExcluirItem] = useState<ItemConsolidadoDetalhe | null>(null);
   const [justificativaExclusao, setJustificativaExclusao] = useState("");
   const [cienteExclusao, setCienteExclusao] = useState(false);
+
+  // Modal Recategorizar (exclusivo PROAD / Admin)
+  const [modalRecategorizarItem, setModalRecategorizarItem] =
+    useState<ItemConsolidadoDetalhe | null>(null);
+  const [novaCategoriaDestinoId, setNovaCategoriaDestinoId] = useState("");
+  const [justificativaRecat, setJustificativaRecat] = useState("");
   const [modalRestaurarItem, setModalRestaurarItem] = useState<ItemConsolidadoDetalhe | null>(null);
   const [justificativaRestauracao, setJustificativaRestauracao] = useState("");
 
@@ -738,6 +749,23 @@ export default function EditorItensConsolidacao({
                               >
                                 🗑 Retirar
                               </button>
+                              {isAdmin &&
+                                it.origem === "dfd" &&
+                                categoriasDisponiveis.length > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => {
+                                      setModalRecategorizarItem(it);
+                                      setNovaCategoriaDestinoId("");
+                                      setJustificativaRecat("");
+                                    }}
+                                    className="rounded-lg border border-purple-200 bg-purple-50 px-2 py-1 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 disabled:opacity-50"
+                                    title="Ação exclusiva PROAD: mover este item para outra categoria e sincronizar origem e destino"
+                                  >
+                                    🔀 Categoria
+                                  </button>
+                                )}
                             </>
                           )}
                           <button
@@ -1565,6 +1593,135 @@ export default function EditorItensConsolidacao({
                 className="rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {isPending ? "Restaurando..." : "Confirmar Restauração"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6 (PROAD / ADMIN): MOVER ITEM DE CATEGORIA COM SINCRONIZAÇÃO ORIGEM + DESTINO */}
+      {isAdmin && modalRecategorizarItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isPending) setModalRecategorizarItem(null);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-purple-950">
+                🔀 Mover Item para Outra Categoria (PROAD)
+              </h3>
+              <p className="text-xs text-slate-600 mt-1">
+                Item: <strong>{modalRecategorizarItem.nome}</strong> — Demandante:{" "}
+                <strong>{modalRecategorizarItem.unidadeNome}</strong> (Categoria atual:{" "}
+                <strong>{categoriaNome}</strong>).
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-[11px] text-indigo-950 space-y-1">
+              <p>
+                <strong>O que acontecerá automaticamente:</strong>
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>
+                  O item sairá de <strong>{categoriaNome}</strong> e será vinculado à categoria de
+                  destino (com registro na timeline e mantendo o DFD aprovado).
+                </li>
+                <li>
+                  <strong>Todos os atos técnicos já feitos</strong> (validações de duplicatas,
+                  exclusões justificadas, revisões do DFD e especificações) serão{" "}
+                  <strong>100% preservados</strong>.
+                </li>
+                <li>
+                  Tanto a demanda de origem quanto a de destino (se aberta) serão colocadas em{" "}
+                  <strong>Pendentes de Encaminhamento</strong> em <em>Encaminhamento aos Setores</em>{" "}
+                  para que você confira e reencaminhe ambas com segurança.
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Categoria de destino *
+              </label>
+              <select
+                value={novaCategoriaDestinoId}
+                onChange={(e) => setNovaCategoriaDestinoId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+              >
+                <option value="">Selecione a nova categoria...</option>
+                {categoriasDisponiveis
+                  .filter((c) => c.id !== categoriaId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                      {c.setorTecnicoNome ? ` — Setor: ${c.setorTecnicoNome}` : ""}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Justificativa administrativa (obrigatória — gravada na timeline) *
+              </label>
+              <textarea
+                rows={3}
+                value={justificativaRecat}
+                onChange={(e) => setJustificativaRecat(e.target.value)}
+                placeholder="Ex.: Item pertence à categoria Áudio e Vídeo (competência da Comissão de TV e Rádio), não Informática."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setModalRecategorizarItem(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isPending || !novaCategoriaDestinoId || justificativaRecat.trim().length < 5
+                }
+                onClick={() => {
+                  const alvo = modalRecategorizarItem;
+                  const catDestId = novaCategoriaDestinoId;
+                  const just = justificativaRecat;
+                  setErro(null);
+                  setSucesso(null);
+                  startTransition(async () => {
+                    try {
+                      const res = await recategorizarItemAdminAction({
+                        consolidacaoId,
+                        itemDfdId: alvo.id,
+                        novaCategoriaId: catDestId,
+                        justificativa: just,
+                      });
+                      setModalRecategorizarItem(null);
+                      setNovaCategoriaDestinoId("");
+                      setJustificativaRecat("");
+                      setSucesso(
+                        res.destinoRevertidoParaReencaminhamento
+                          ? `Item movido para "${res.categoriaDestinoNome}"! Ambas as demandas (${res.categoriaOrigemNome} e ${res.categoriaDestinoNome}) foram colocadas em Pendentes de Encaminhamento com todos os atos técnicos preservados.`
+                          : res.destinoJaAvancadoVirouComplementar
+                            ? `Item movido para "${res.categoriaDestinoNome}" como demanda complementar pendente (o processo já avançado de ${res.categoriaDestinoNome} não foi alterado).`
+                            : `Item movido para "${res.categoriaDestinoNome}" e disponível em Pendentes de Encaminhamento!`,
+                      );
+                      router.refresh();
+                    } catch (e) {
+                      setErro(e instanceof Error ? e.message : "Erro ao mover item de categoria.");
+                    }
+                  });
+                }}
+                className="rounded-xl bg-purple-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-purple-800 disabled:opacity-50"
+              >
+                {isPending ? "Movendo..." : "Confirmar Mudança de Categoria"}
               </button>
             </div>
           </div>

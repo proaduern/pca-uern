@@ -463,6 +463,7 @@ function formatarEventoAjusteItem(h: {
     EXCLUSAO_TECNICA: `Item Retirado da Demanda — ${h.autorNome}`,
     RESTAURACAO_TECNICA: `Item Restaurado na Demanda — ${h.autorNome}`,
     VALIDACAO_NAO_DUPLICIDADE: `Conferência Técnica (Não é Duplicata) — ${h.autorNome}`,
+    RECATEGORIZACAO_ADMIN: `Recategorização Administrativa (PROAD) — ${h.autorNome}`,
   };
   const partes: string[] = [];
   if (h.descricaoAnterior && h.descricaoNova && h.descricaoAnterior !== h.descricaoNova) {

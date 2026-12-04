@@ -95,6 +95,7 @@ const COLUNAS_CONSOLIDACAO = [
   `"devolucaoSetorSugeridoId" TEXT`,
   `"devolucaoSetorSugeridoNome" TEXT`,
   `"devolucaoParecerProad" TEXT`,
+  `"motivoPendenciaEncaminhamento" TEXT`,
   `"dfdDescricaoSumaria" TEXT`,
   `"dfdTipificacao" TEXT`,
   `"dfdJustificativa" TEXT`,

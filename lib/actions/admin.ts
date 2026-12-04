@@ -13,6 +13,7 @@ import {
 } from "@/lib/cota";
 import { brl } from "@/lib/formato";
 import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
+import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
 import type { ResultadoAcao } from "./tipos";
 
 // ---------------------------------------------------------------------------
@@ -1438,6 +1439,25 @@ async function executarMesclagemItensCatalogoInterno(
           });
         }
 
+        // Se a mesclagem mudou a categoria de itens já consolidados, sincroniza origem e destino preservando atos técnicos
+        if (origem.categoriaId !== destino.categoriaId) {
+          for (const idfd of itensDfdAfetados) {
+            if (idfd.consolidacaoTecnicaId) {
+              // Restaura categoriaId anterior temporariamente para o motor executar a sincronização completa origem→destino
+              await tx.itemDfd.update({
+                where: { id: idfd.id },
+                data: { categoriaId: origem.categoriaId },
+              });
+              await sincronizarMovimentacaoCategoriaItemTx(tx, {
+                itemDfdId: idfd.id,
+                novaCategoriaId: destino.categoriaId,
+                justificativa: motivoFinal,
+                autorNome: "PROAD (Catálogo)",
+              });
+            }
+          }
+        }
+
         for (const grupo of gruposTec.values()) {
           await tx.itemTecnico.updateMany({
             where: { id: { in: grupo.ids } },
@@ -1623,6 +1643,23 @@ export async function atualizarItemCatalogoAction(
             where: { id: { in: grupo.ids } },
             data: grupo.data,
           });
+        }
+
+        if (mudouCategoria) {
+          for (const idfd of dfdItens) {
+            if (idfd.consolidacaoTecnicaId) {
+              await tx.itemDfd.update({
+                where: { id: idfd.id },
+                data: { categoriaId: atual.categoriaId },
+              });
+              await sincronizarMovimentacaoCategoriaItemTx(tx, {
+                itemDfdId: idfd.id,
+                novaCategoriaId: categoriaId,
+                justificativa: `Alteração de categoria do item "${item}" no Catálogo pela PROAD.`,
+                autorNome: "PROAD (Catálogo)",
+              });
+            }
+          }
         }
       },
       { maxWait: 15000, timeout: 30000 },
@@ -2192,6 +2229,7 @@ async function executarEncaminhamentoDemandaCompilada(
         devolucaoSetorSugeridoId: null,
         devolucaoSetorSugeridoNome: null,
         devolucaoParecerProad: null,
+        motivoPendenciaEncaminhamento: null,
         tituloObjeto: existente.tituloObjeto || tituloObjeto || null,
         codigosPncp: codigosUnidos,
         codigoPca: codigosUnidos.length > 0 ? codigosUnidos.join(", ") : existente.codigoPca,
@@ -2359,6 +2397,7 @@ export async function redirecionarConsolidacaoSetorAction(
       devolucaoSetorSugeridoId: null,
       devolucaoSetorSugeridoNome: null,
       devolucaoParecerProad: null,
+      motivoPendenciaEncaminhamento: null,
     },
   });
 
@@ -2432,6 +2471,8 @@ export async function reverterEncaminhamentoConsolidacaoAction(
     data: {
       statusEncaminhamento: "PENDENTE_ENCAMINHAMENTO",
       encaminhadoEm: null,
+      motivoPendenciaEncaminhamento:
+        "Revertida manualmente pela PROAD para revisão — todos os atos técnicos foram preservados.",
     },
   });
 

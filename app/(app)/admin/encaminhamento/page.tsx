@@ -113,6 +113,7 @@ export default async function AdminEncaminhamentoPage() {
       devolvidoPorSetorNome: null,
       devolucaoSetorSugeridoId: null,
       devolucaoSetorSugeridoNome: null,
+      motivoPendenciaEncaminhamento: null,
       unidadeResumo: l.unidadeResumo,
       qtdDfds: l.qtdDfds,
       qtdItens: l.qtdItens,
@@ -176,6 +177,7 @@ export default async function AdminEncaminhamentoPage() {
       devolvidoPorSetorNome: c.devolvidoPorSetorNome,
       devolucaoSetorSugeridoId: c.devolucaoSetorSugeridoId ?? null,
       devolucaoSetorSugeridoNome: c.devolucaoSetorSugeridoNome ?? null,
+      motivoPendenciaEncaminhamento: c.motivoPendenciaEncaminhamento ?? null,
       unidadeResumo:
         unidades.length === 0
           ? "Inclusão Técnica"

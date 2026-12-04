@@ -50,6 +50,7 @@ export interface DemandaCompiladaEncaminhamento {
   devolvidoPorSetorNome: string | null;
   devolucaoSetorSugeridoId?: string | null;
   devolucaoSetorSugeridoNome?: string | null;
+  motivoPendenciaEncaminhamento?: string | null;
   unidadeResumo: string;
   qtdDfds: number;
   qtdItens: number;
@@ -260,7 +261,7 @@ export default function TabelaEncaminhamento({
     if (!d.consolidacaoId) return;
     if (
       !confirm(
-        `Retornar "${d.tituloObjeto}" para a fila Pendente de Encaminhamento? O Setor Técnico deixará de vê-la até novo envio.`,
+        `Retornar "${d.tituloObjeto}" para Pendentes de Encaminhamento (PROAD)?\n\nO Setor Técnico deixará de vê-la temporariamente até novo envio.\n\nIMPORTANTE: Todas as validações de duplicatas, exclusões justificadas, revisões do DFD, especificações técnicas e timeline já registradas pelo Setor Técnico serão 100% preservadas.`,
       )
     ) {
       return;
@@ -540,6 +541,11 @@ export default function TabelaEncaminhamento({
                               <strong>Justificativa do setor:</strong> {d.devolucaoJustificativa}
                             </div>
                           )}
+                        </div>
+                      )}
+                      {!devolvida && d.motivoPendenciaEncaminhamento && (
+                        <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] text-indigo-950">
+                          <strong>🔄 Revisão PROAD:</strong> {d.motivoPendenciaEncaminhamento}
                         </div>
                       )}
                     </td>

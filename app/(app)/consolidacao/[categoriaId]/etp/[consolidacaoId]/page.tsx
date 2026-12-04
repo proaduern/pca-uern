@@ -26,7 +26,7 @@ export default async function EtpPage({
   const sessao = await obterSessao();
   if (!sessao || (sessao.tipo !== "SETOR_TECNICO" && sessao.tipo !== "ADMIN")) return null;
 
-  const [consolidacao, itensCatalogoRaw] = await Promise.all([
+  const [consolidacao, itensCatalogoRaw, categoriasAtivasRaw] = await Promise.all([
     prisma.consolidacaoTecnica.findUnique({
       where: { id: consolidacaoId },
       include: {
@@ -58,6 +58,13 @@ export default async function EtpPage({
       include: { categoria: { select: { nome: true } } },
       orderBy: [{ item: "asc" }],
     }),
+    sessao.tipo === "ADMIN"
+      ? prisma.categoria.findMany({
+          where: { ativa: true, fluxoContinuo: false, ignoraPCA: false },
+          include: { setorTecnico: { select: { nome: true } } },
+          orderBy: { nome: "asc" },
+        })
+      : Promise.resolve([]),
   ]);
   if (
     !consolidacao ||
@@ -278,6 +285,12 @@ export default async function EtpPage({
         categoriaId={categoriaId}
         categoriaNome={consolidacao.categoria.nome}
         podeEditar={podeEditarItens}
+        isAdmin={sessao.tipo === "ADMIN"}
+        categoriasDisponiveis={categoriasAtivasRaw.map((cat) => ({
+          id: cat.id,
+          nome: cat.nome,
+          setorTecnicoNome: cat.setorTecnico?.nome ?? null,
+        }))}
         itensAtivos={itensAtivosDetalhes}
         itensExcluidos={itensExcluidosDetalhes}
         itensAgrupados={itensAgrupados}

@@ -11,6 +11,7 @@ import {
   type SessionPayload,
 } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
+import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
 import {
   arredondarCentavos,
   calcularGastos,
@@ -1293,11 +1294,12 @@ export async function adminEditarItemDfdAction(
   itemId: string,
   formData: FormData,
 ): Promise<ResultadoAcao> {
-  await exigirAdmin();
+  const sessao = await exigirAdmin();
   const dfd = await prisma.dfd.findUniqueOrThrow({
     where: { id: dfdId },
     include: { itens: true },
   });
+  const itemAntes = dfd.itens.find((i) => i.id === itemId);
   const unidade = await prisma.unidade.findUniqueOrThrow({
     where: { id: dfd.unidadeId },
   });
@@ -1305,7 +1307,34 @@ export async function adminEditarItemDfdAction(
     autorizadoExcecaoCotaGeralOP: true,
   });
   if (resultado.erro) return resultado;
-  await reverterAprovacaoSeNecessario(dfd);
+
+  const novaCategoriaId = String(formData.get("categoriaId") ?? "");
+  const mudouCategoriaConsolidada =
+    itemAntes &&
+    itemAntes.consolidacaoTecnicaId &&
+    novaCategoriaId &&
+    itemAntes.categoriaId !== novaCategoriaId;
+
+  if (mudouCategoriaConsolidada) {
+    // Sincroniza consolidação de origem e destino sem reverter o DFD para AGUARDANDO_APROVACAO
+    await prisma.$transaction(async (tx) => {
+      await tx.itemDfd.update({
+        where: { id: itemId },
+        data: { categoriaId: itemAntes.categoriaId },
+      });
+      await sincronizarMovimentacaoCategoriaItemTx(tx, {
+        itemDfdId: itemId,
+        novaCategoriaId,
+        justificativa: `Recategorização administrativa pela PROAD no DFD nº ${String(dfd.numero).padStart(4, "0")}/${dfd.ano}.`,
+        autorNome: `${sessao.nome || "PROAD"} (Admin)`,
+      });
+    });
+    revalidatePath("/admin/encaminhamento");
+    revalidatePath("/etp-riscos");
+  } else {
+    await reverterAprovacaoSeNecessario(dfd);
+  }
+
   revalidatePath(`/dfd/${dfdId}`);
   return {};
 }

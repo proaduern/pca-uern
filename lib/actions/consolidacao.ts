@@ -6,6 +6,10 @@ import { exigirSetorTecnico } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
 import { validarDataConclusao } from "@/lib/consolidacao";
 import { extrairCodigosPncpDistintos } from "@/lib/agrupar-itens-consolidacao";
+import {
+  recompilarItensEtpPreservandoEspecificacoesTx,
+  sincronizarMovimentacaoCategoriaItemTx,
+} from "@/lib/recategorizacao-admin";
 
 async function obterCategoriaDoSetorOuErro(
   categoriaId: string,
@@ -946,7 +950,7 @@ export async function padronizarItemPeloCatalogoConsolidacaoAction(input: {
     }
 
     // Força recompilação automática dos itens agrupados do ETP/TR
-    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+    await recompilarItensEtpPreservandoEspecificacoesTx(tx, cons.id);
   });
 
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
@@ -1095,7 +1099,7 @@ export async function editarEspecificacaoItemConsolidacaoAction(input: {
       });
     }
 
-    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+    await recompilarItensEtpPreservandoEspecificacoesTx(tx, cons.id);
   });
 
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
@@ -1188,7 +1192,7 @@ export async function excluirItemTecnicoConsolidacaoAction(input: {
       });
     }
 
-    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+    await recompilarItensEtpPreservandoEspecificacoesTx(tx, cons.id);
   });
 
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
@@ -1266,7 +1270,7 @@ export async function restaurarItemTecnicoConsolidacaoAction(input: {
       });
     }
 
-    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: cons.id } });
+    await recompilarItensEtpPreservandoEspecificacoesTx(tx, cons.id);
   });
 
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
@@ -1410,4 +1414,67 @@ export async function salvarEspecificacaoTecnicaItemEtpAction(input: {
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
   revalidatePath("/admin/catalogo");
   return { catalogoAtualizado };
+}
+
+
+/**
+ * Ação exclusiva da PROAD (Admin): move um ItemDfd para outra categoria
+ * preservando 100% dos atos já realizados pelo Setor Técnico (validações de
+ * duplicidade, exclusões justificadas, revisões do DFD, especificações e timeline)
+ * e trazendo automaticamente tanto a demanda de origem quanto a de destino (se aberta)
+ * para PENDENTE_ENCAMINHAMENTO em /admin/encaminhamento para reencaminhamento seguro.
+ */
+export async function recategorizarItemAdminAction(input: {
+  consolidacaoId: string;
+  itemDfdId: string;
+  novaCategoriaId: string;
+  justificativa: string;
+}) {
+  const sessao = await exigirSetorTecnico();
+  if (sessao.tipo !== "ADMIN") {
+    throw new Error("Apenas a PROAD (Admin) pode recategorizar itens entre categorias.");
+  }
+  const justificativaLimpa = input.justificativa.trim();
+  if (justificativaLimpa.length < 5) {
+    throw new Error("Informe uma justificativa (mínimo 5 caracteres) para a mudança de categoria.");
+  }
+
+  const autorNome = `${sessao.nome || "PROAD"} (Admin)`;
+
+  const resultado = await prisma.$transaction(
+    async (tx) => {
+      return sincronizarMovimentacaoCategoriaItemTx(tx, {
+        itemDfdId: input.itemDfdId,
+        novaCategoriaId: input.novaCategoriaId,
+        justificativa: justificativaLimpa,
+        autorNome,
+      });
+    },
+    { maxWait: 15000, timeout: 30000 },
+  );
+
+  revalidatePath("/");
+  revalidatePath("/admin/encaminhamento");
+  revalidatePath("/admin/pca");
+  revalidatePath("/etp-riscos");
+  revalidatePath(`/consolidacao/${resultado.categoriaOrigemId}`);
+  revalidatePath(`/consolidacao/${resultado.categoriaDestinoId}`);
+  if (resultado.consolidacaoOrigemId) {
+    revalidatePath(
+      `/consolidacao/${resultado.categoriaOrigemId}/dfd/${resultado.consolidacaoOrigemId}`,
+    );
+    revalidatePath(
+      `/consolidacao/${resultado.categoriaOrigemId}/etp/${resultado.consolidacaoOrigemId}`,
+    );
+  }
+  if (resultado.consolidacaoDestinoId) {
+    revalidatePath(
+      `/consolidacao/${resultado.categoriaDestinoId}/dfd/${resultado.consolidacaoDestinoId}`,
+    );
+    revalidatePath(
+      `/consolidacao/${resultado.categoriaDestinoId}/etp/${resultado.consolidacaoDestinoId}`,
+    );
+  }
+
+  return resultado;
 }
