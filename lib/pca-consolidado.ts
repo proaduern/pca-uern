@@ -115,6 +115,18 @@ export interface ItemDfdParaCompilacaoPca {
   consolidacaoCodigoPca: string | null;
 }
 
+export interface ExecucaoSgcLinhaPca {
+  valorAtestado: number;
+  valorEmAteste: number;
+  valorPago: number;
+  qtdMedicoes: number;
+  qtdEntregas: number;
+  sgcNumeroContrato: string | null;
+  sgcStatusContrato: string | null;
+  ultimaNf: string | null;
+  renovacaoStatus: string | null;
+}
+
 export interface LinhaCompiladaPca extends LinhaConsolidado {
   chave: string;
   bloco: BlocoCompilacaoPca;
@@ -130,6 +142,7 @@ export interface LinhaCompiladaPca extends LinhaConsolidado {
   itensDfdIds: string[];
   ehAgrupadoPorCategoria: boolean;
   processoSeiSugerido: string | null;
+  execucaoSgc?: ExecucaoSgcLinhaPca | null;
 }
 
 export const CATEGORIAS_SERVICO_AGRUPADAS_PCA = new Set<string>([

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
+import { resolverTituloConsolidacao } from "@/lib/agrupar-itens-consolidacao";
 
 export const dynamic = "force-dynamic";
 
@@ -14,22 +15,28 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const anoParam = searchParams.get("ano");
     const ano = anoParam ? parseInt(anoParam, 10) : new Date().getFullYear();
+    const incluirTodosAtivos = searchParams.get("incluirTodosAtivos") === "1";
 
-    const sgcBaseUrl = process.env.SGC_API_URL || "http://localhost:3000";
-    const serviceKey = process.env.PROAD_SERVICE_KEY || "proad_interop_internal_service_key_2026_uern";
+    const sgcBaseUrl = (process.env.SGC_API_URL || "https://sgc-uern.vercel.app").replace(/\/$/, "");
+    const serviceKey =
+      process.env.PROAD_SERVICE_KEY || "proad_interop_internal_service_key_2026_uern";
 
-    // 1. Consulta contratos contínuos na API do SGC
     let sgcData: any = { contratos: [] };
+    let sgcConectado = false;
     try {
-      const resSgc = await fetch(`${sgcBaseUrl}/api/integracao/contratos-continuos?anoPca=${ano}`, {
-        headers: {
-          Authorization: `Bearer ${serviceKey}`,
+      const resSgc = await fetch(
+        `${sgcBaseUrl}/api/integracao/contratos-continuos?anoPca=${ano}${
+          incluirTodosAtivos ? "&incluirTodosAtivos=1" : ""
+        }`,
+        {
+          headers: { Authorization: `Bearer ${serviceKey}` },
+          cache: "no-store",
         },
-        cache: "no-store",
-      });
+      );
 
       if (resSgc.ok) {
         sgcData = await resSgc.json();
+        sgcConectado = true;
       } else {
         console.warn("SGC retornou status:", resSgc.status);
       }
@@ -39,25 +46,79 @@ export async function GET(request: NextRequest) {
 
     const contratosSgc: any[] = sgcData.todosContratosContinuados || sgcData.contratos || [];
 
-    // 2. Busca DFDs existentes no PCA para o ano de referência
-    const dfdsExistentes = await prisma.dfd.findMany({
-      where: { ano },
-      select: {
-        id: true,
-        numero: true,
-        descricaoSumaria: true,
-        justificativa: true,
-        status: true,
-        unidade: { select: { id: true, nome: true } },
-      },
-    });
+    const [dfdsExistentes, consolidacoesAno] = await Promise.all([
+      prisma.dfd.findMany({
+        where: { ano },
+        select: {
+          id: true,
+          numero: true,
+          descricaoSumaria: true,
+          justificativa: true,
+          status: true,
+          unidade: { select: { id: true, nome: true } },
+        },
+      }),
+      prisma.consolidacaoTecnica.findMany({
+        where: { pcaAno: ano },
+        include: {
+          categoria: { select: { nome: true, consolidarPorObjeto: true } },
+          setorTecnico: { select: { nome: true } },
+          itensDfd: {
+            where: { excluidoTecnicamente: false },
+            include: { dfd: { select: { descricaoSumaria: true, unidade: { select: { nome: true } } } } },
+          },
+          itensTecnicos: { where: { excluidoTecnicamente: false }, select: { valorTotal: true } },
+        },
+      }),
+    ]);
 
-    // 3. Cruza os contratos com os DFDs já criados no PCA
+    const consPorContratoId = new Map<
+      string,
+      {
+        consolidacaoId: string;
+        titulo: string;
+        setorTecnicoNome: string;
+        renovacaoStatus: string | null;
+        execucaoPercentual: number;
+        execucaoValorAtestado: number;
+        valorPlanejado: number;
+        codigoPca: string | null;
+      }
+    >();
+
+    for (const cons of consolidacoesAno) {
+      if (!cons.sgcContratoId) continue;
+      const titulo = resolverTituloConsolidacao({
+        tituloObjeto: cons.tituloObjeto,
+        categoriaNome: cons.categoria.nome,
+        consolidarPorObjeto: cons.categoria.consolidarPorObjeto,
+        itensDfd: cons.itensDfd,
+      });
+      const valorPlanejado =
+        cons.itensDfd.reduce((s, i) => s + Number(i.valorTotal || 0), 0) +
+        cons.itensTecnicos.reduce((s, i) => s + Number(i.valorTotal || 0), 0);
+
+      consPorContratoId.set(cons.sgcContratoId, {
+        consolidacaoId: cons.id,
+        titulo,
+        setorTecnicoNome: cons.setorTecnico.nome,
+        renovacaoStatus: cons.renovacaoStatus,
+        execucaoPercentual: Number(cons.execucaoPercentual ?? 0),
+        execucaoValorAtestado: Number(cons.execucaoValorAtestado ?? 0),
+        valorPlanejado,
+        codigoPca: cons.codigoPca,
+      });
+    }
+
     const contratosComStatus = contratosSgc.map((c) => {
-      // Verifica se o número do contrato ou processo SEI já consta na descrição ou justificativa de algum DFD
+      const vinculoCons = consPorContratoId.get(c.id) ?? null;
+
       const dfdVinculado = dfdsExistentes.find((d) => {
         const textoDfd = `${d.descricaoSumaria} ${d.justificativa}`.toLowerCase();
-        const numContratoLimpo = (c.numeroContrato || "").toLowerCase().replace(/contrato\s*/i, "").trim();
+        const numContratoLimpo = (c.numeroContrato || "")
+          .toLowerCase()
+          .replace(/contrato\s*/i, "")
+          .trim();
         const processoSeiLimpo = (c.processoSeiMae || "").toLowerCase().trim();
 
         return (
@@ -68,7 +129,9 @@ export async function GET(request: NextRequest) {
 
       return {
         ...c,
-        jaIncorporadoPca: Boolean(dfdVinculado),
+        jaVinculadoConsolidacaoPca: Boolean(vinculoCons),
+        consolidacaoVinculada: vinculoCons,
+        jaIncorporadoPca: Boolean(vinculoCons || dfdVinculado),
         dfdExistente: dfdVinculado
           ? {
               id: dfdVinculado.id,
@@ -80,14 +143,37 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    // Renovações no PCA com alerta (ex.: contrato rescindido/encerrado no SGC)
+    const alertasIntegridade = consolidacoesAno
+      .filter(
+        (c) =>
+          c.renovacaoStatus === "CONFIRMADA_PRORROGACAO" &&
+          c.sgcStatusContrato &&
+          c.sgcStatusContrato !== "ATIVO",
+      )
+      .map((c) => ({
+        consolidacaoId: c.id,
+        titulo: c.tituloObjeto || c.categoria.nome,
+        setorTecnicoNome: c.setorTecnico.nome,
+        sgcNumeroContrato: c.sgcNumeroContrato,
+        sgcStatusContrato: c.sgcStatusContrato,
+      }));
+
     return NextResponse.json({
       anoReferencia: ano,
+      sgcConectado,
+      sgcUrl: sgcBaseUrl,
       totalContratos: contratosComStatus.length,
+      totalVinculadosFormalmente: contratosComStatus.filter((c) => c.jaVinculadoConsolidacaoPca).length,
       totalIncorporados: contratosComStatus.filter((c) => c.jaIncorporadoPca).length,
       totalPendentes: contratosComStatus.filter((c) => !c.jaIncorporadoPca).length,
+      alertasIntegridade,
       contratos: contratosComStatus,
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Erro ao consultar contratos do SGC." }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || "Erro ao consultar contratos do SGC." },
+      { status: 500 },
+    );
   }
 }

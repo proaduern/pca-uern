@@ -110,6 +110,32 @@ const COLUNAS_CONSOLIDACAO = [
   `"dfdObservacoes" TEXT`,
   `"dfdEditadoEm" TIMESTAMP(3)`,
   `"imrHabilitadoManualmente" BOOLEAN NOT NULL DEFAULT false`,
+  `"renovacaoStatus" TEXT`,
+  `"renovacaoPrazoMeses" INTEGER`,
+  `"renovacaoNovaVigenciaFim" DATE`,
+  `"renovacaoJustificativa" TEXT`,
+  `"renovacaoConfirmadaEm" TIMESTAMP(3)`,
+  `"renovacaoConfirmadaPorNome" TEXT`,
+  `"sgcContratoId" TEXT`,
+  `"sgcNumeroContrato" TEXT`,
+  `"sgcFornecedorNome" TEXT`,
+  `"sgcFornecedorCnpj" TEXT`,
+  `"sgcProcessoSei" TEXT`,
+  `"sgcStatusContrato" TEXT`,
+  `"sgcVigenciaInicio" DATE`,
+  `"sgcVigenciaFim" DATE`,
+  `"sgcValorAnualizado" DECIMAL(16,2)`,
+  `"sgcAnosVigenciaAcumulados" INTEGER`,
+  `"sgcUltimaSincronizacaoEm" TIMESTAMP(3)`,
+  `"execucaoValorEmpenhado" DECIMAL(16,2) NOT NULL DEFAULT 0`,
+  `"execucaoValorEmAteste" DECIMAL(16,2) NOT NULL DEFAULT 0`,
+  `"execucaoValorAtestado" DECIMAL(16,2) NOT NULL DEFAULT 0`,
+  `"execucaoValorPago" DECIMAL(16,2) NOT NULL DEFAULT 0`,
+  `"execucaoQtdMedicoes" INTEGER NOT NULL DEFAULT 0`,
+  `"execucaoQtdEntregas" INTEGER NOT NULL DEFAULT 0`,
+  `"execucaoPercentual" DECIMAL(7,2) NOT NULL DEFAULT 0`,
+  `"execucaoUltimaNf" TEXT`,
+  `"execucaoAtualizadaEm" TIMESTAMP(3)`,
 ];
 
 const VALORES_ENUM_STATUS_LICITACAO = [
@@ -329,6 +355,16 @@ export async function syncSchema() {
       ON ${schemaPrefix}"HistoricoAjusteItem"("consolidacaoTecnicaId");
     `);
 
+    await executarSilencioso(`
+      DO $$ BEGIN
+        CREATE TYPE ${schemaPrefix}"StatusRenovacaoContratual" AS ENUM ('PENDENTE_CONFIRMACAO', 'CONFIRMADA_PRORROGACAO', 'NAO_PRORROGARA_NOVA_LICITACAO');
+      EXCEPTION WHEN duplicate_object THEN NULL;
+      END $$;
+    `);
+    await executarSilencioso(`
+      CREATE INDEX IF NOT EXISTS "ConsolidacaoTecnica_pcaAno_sgcContratoId_idx"
+      ON ${schemaPrefix}"ConsolidacaoTecnica"("pcaAno", "sgcContratoId");
+    `);
     await executarSilencioso(`
       DO $$ BEGIN
         CREATE TYPE ${schemaPrefix}"ModoReplicacaoRecorrente" AS ENUM ('OBJETO_VALOR', 'COPIAR_ITENS_DFD');

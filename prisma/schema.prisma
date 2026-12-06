@@ -1048,7 +1048,40 @@ model ConsolidacaoTecnica {
   planejamentoDesignado              Planejamento? @relation(fields: [planejamentoDesignadoId], references: [id])
   encaminhadoPlanejamentoEm          DateTime?
 
+  // Renovação Contratual + Integração Bidirecional SGC (Fonte Única da Verdade)
+  renovacaoStatus            String?   // PENDENTE_CONFIRMACAO | CONFIRMADA_PRORROGACAO | NAO_PRORROGARA_NOVA_LICITACAO
+  renovacaoPrazoMeses        Int?
+  renovacaoNovaVigenciaFim   DateTime? @db.Date
+  renovacaoJustificativa     String?   @db.Text
+  renovacaoConfirmadaEm      DateTime?
+  renovacaoConfirmadaPorNome String?
+
+  // Dados contratuais espelhados em modo somente-leitura do SGC (SSoT)
+  sgcContratoId              String?
+  sgcNumeroContrato          String?
+  sgcFornecedorNome          String?
+  sgcFornecedorCnpj          String?
+  sgcProcessoSei             String?
+  sgcStatusContrato          String? // ATIVO | SUSPENSO | RESCINDIDO | ENCERRADO | INATIVO
+  sgcVigenciaInicio          DateTime? @db.Date
+  sgcVigenciaFim             DateTime? @db.Date
+  sgcValorAnualizado         Decimal?  @db.Decimal(16, 2)
+  sgcAnosVigenciaAcumulados  Int?
+  sgcUltimaSincronizacaoEm   DateTime?
+
+  // Acompanhamento de Execução Financeira e Entregas (SGC -> PCA)
+  execucaoValorEmpenhado     Decimal   @default(0) @db.Decimal(16, 2)
+  execucaoValorEmAteste      Decimal   @default(0) @db.Decimal(16, 2)
+  execucaoValorAtestado      Decimal   @default(0) @db.Decimal(16, 2)
+  execucaoValorPago          Decimal   @default(0) @db.Decimal(16, 2)
+  execucaoQtdMedicoes        Int       @default(0)
+  execucaoQtdEntregas        Int       @default(0)
+  execucaoPercentual         Decimal   @default(0) @db.Decimal(7, 2)
+  execucaoUltimaNf           String?
+  execucaoAtualizadaEm       DateTime?
+
   @@index([pcaAno, categoriaId])
+  @@index([pcaAno, sgcContratoId])
 }
 
 // ---------------------------------------------------------------------------

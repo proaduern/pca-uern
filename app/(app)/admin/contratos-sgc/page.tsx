@@ -17,6 +17,8 @@ import {
   Zap,
 } from 'lucide-react';
 
+import { reconciliarExecucaoSgcAction } from '@/lib/actions/renovacao-contratual';
+
 interface ContratoSgc {
   id: string;
   numeroContrato: string;
@@ -35,6 +37,17 @@ interface ContratoSgc {
   tipoDemandaSugerida: 'RENOVACAO' | 'NOVA';
   venceNoAnoPca: boolean;
   vigenciaAdentraAnoPca: boolean;
+  jaVinculadoConsolidacaoPca?: boolean;
+  consolidacaoVinculada?: {
+    consolidacaoId: string;
+    titulo: string;
+    setorTecnicoNome: string;
+    renovacaoStatus: string | null;
+    execucaoPercentual: number;
+    execucaoValorAtestado: number;
+    valorPlanejado: number;
+    codigoPca: string | null;
+  } | null;
   jaIncorporadoPca: boolean;
   dfdExistente?: {
     id: string;
@@ -50,10 +63,20 @@ interface ContratoSgc {
   };
 }
 
+interface AlertaIntegridadeSgc {
+  consolidacaoId: string;
+  titulo: string;
+  setorTecnicoNome: string;
+  sgcNumeroContrato: string | null;
+  sgcStatusContrato: string | null;
+}
+
 export default function ContratosSgcPage() {
-  const [ano, setAno] = useState<number>(2026);
+  const [ano, setAno] = useState<number>(2027);
   const [contratos, setContratos] = useState<ContratoSgc[]>([]);
+  const [alertasIntegridade, setAlertasIntegridade] = useState<AlertaIntegridadeSgc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [reconciliando, setReconciliando] = useState(false);
   const [incorporandoId, setIncorporandoId] = useState<string | null>(null);
   const [msgSucesso, setMsgSucesso] = useState<string | null>(null);
   const [msgErro, setMsgErro] = useState<string | null>(null);
@@ -62,14 +85,31 @@ export default function ContratosSgcPage() {
     setLoading(true);
     setMsgErro(null);
     try {
-      const res = await fetch(`/api/integracao/sgc-contratos?ano=${anoSelecionado}`);
+      const res = await fetch(`/api/integracao/sgc-contratos?ano=${anoSelecionado}&incluirTodosAtivos=1`);
       if (!res.ok) throw new Error('Falha ao consultar contratos do SGC.');
       const data = await res.json();
       setContratos(data.contratos || []);
+      setAlertasIntegridade(data.alertasIntegridade || []);
     } catch (err: any) {
       setMsgErro(err.message || 'Erro ao comunicar com a integração do SGC.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleReconciliarSgc = async () => {
+    setReconciliando(true);
+    setMsgErro(null);
+    setMsgSucesso(null);
+    try {
+      const res = await reconciliarExecucaoSgcAction(ano);
+      if (res.erro) setMsgErro(res.erro);
+      else setMsgSucesso(res.mensagem || 'Reconciliação concluída.');
+      await carregarContratos(ano);
+    } catch (err: any) {
+      setMsgErro(err?.message || 'Erro ao reconciliar com SGC.');
+    } finally {
+      setReconciliando(false);
     }
   };
 
@@ -149,15 +189,49 @@ export default function ContratosSgcPage() {
 
           <button
             type="button"
+            onClick={handleReconciliarSgc}
+            disabled={reconciliando || loading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition disabled:opacity-50"
+            title="Atualiza vigências, status e barrinhas de percentual de execução no PCA a partir do SGC"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${reconciliando ? 'animate-spin' : ''}`} />
+            <span>{reconciliando ? 'Reconciliando...' : 'Reconciliar Execução SGC'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => carregarContratos(ano)}
             disabled={loading}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-            title="Sincronizar com SGC"
+            title="Recarregar lista do SGC"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
+
+      {/* Alertas críticos de integridade T5 (contrato encerrado/rescindido no SGC) */}
+      {alertasIntegridade.length > 0 && (
+        <div className="p-4 rounded-xl bg-red-950/80 border border-red-500/50 text-red-100 text-xs space-y-2 shadow-lg">
+          <div className="font-bold flex items-center gap-2 text-red-300">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>
+              Alerta de Integridade PCA ↔ SGC: {alertasIntegridade.length} contrato(s) marcado(s)
+              como renovado(s) no PCA {ano} foram encerrados/rescindidos no SGC!
+            </span>
+          </div>
+          <ul className="list-disc pl-5 space-y-1 text-red-200">
+            {alertasIntegridade.map((a) => (
+              <li key={a.consolidacaoId}>
+                <strong>{a.titulo}</strong> ({a.setorTecnicoNome}) — Contrato{' '}
+                <strong>{a.sgcNumeroContrato}</strong> está{' '}
+                <strong>{a.sgcStatusContrato}</strong> no SGC. Reabra no Setor Técnico para nova
+                licitação.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Alertas */}
       {msgSucesso && (
@@ -280,7 +354,17 @@ export default function ContratosSgcPage() {
                     </td>
 
                     <td className="p-3.5 text-right">
-                      {c.jaIncorporadoPca && c.dfdExistente ? (
+                      {c.jaVinculadoConsolidacaoPca && c.consolidacaoVinculada ? (
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold text-[11px] flex items-center gap-1">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Vinculado PCA ({c.consolidacaoVinculada.execucaoPercentual.toFixed(1)}% exec.)
+                          </span>
+                          <span className="text-[10px] text-slate-400 max-w-[220px] truncate" title={c.consolidacaoVinculada.titulo}>
+                            {c.consolidacaoVinculada.setorTecnicoNome} · {c.consolidacaoVinculada.codigoPca || 'Sem PNCP'}
+                          </span>
+                        </div>
+                      ) : c.jaIncorporadoPca && c.dfdExistente ? (
                         <div className="inline-flex items-center gap-1.5">
                           <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px] flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" />

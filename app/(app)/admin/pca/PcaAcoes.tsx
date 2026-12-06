@@ -14,6 +14,7 @@ import {
   publicarPcaViaApiPncpAction,
 } from "@/lib/actions/minutas-juridico";
 import { sincronizarRecorrentesNoPcaAction } from "@/lib/actions/recorrentes";
+import { reconciliarExecucaoSgcAction } from "@/lib/actions/renovacao-contratual";
 
 interface PcaResumo {
   ano: number;
@@ -101,6 +102,15 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
               : `Aprovar todos os ${pca.dfdsAguardandoAprovacao} DFDs aguardando aprovação`}
           </button>
         )}
+        <button
+          type="button"
+          disabled={isPending}
+          onClick={() => executar(() => reconciliarExecucaoSgcAction(pca.ano))}
+          className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-60"
+          title="Consulta o SGC e atualiza vigências, status de contratos e percentuais de execução no PCA."
+        >
+          {isPending ? "Sincronizando SGC..." : "Sincronizar Execução (SGC)"}
+        </button>
         {pca.ano >= 2028 && !pca.concluido && (pca.recorrentesAtivosTotal ?? 0) > 0 && (
           <button
             type="button"

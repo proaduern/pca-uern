@@ -5,6 +5,7 @@ import {
   extrairCodigosPncpDistintos,
   resolverTituloConsolidacao,
 } from "@/lib/agrupar-itens-consolidacao";
+import { resolverModalidadeConsolidacao } from "@/lib/renovacao-contratual";
 import SetorTecnicoDemandasClient, {
   type DemandaSetorTecnicoRow,
 } from "./SetorTecnicoDemandasClient";
@@ -86,13 +87,18 @@ export default async function SetorTecnicoHomePage({
       c.estudoTecnicoPreliminar?.status === "FINALIZADO" ||
       c._count.statusLicitacao > 0 ||
       c._count.processosExecucao > 0;
+    const modalidade = resolverModalidadeConsolidacao(
+      c.itensDfd.map((i) => i.dfd.tipoDemanda),
+    );
 
     return {
       id: c.id,
+      pcaAno: c.pcaAno,
       categoriaId: c.categoriaId,
       categoriaNome: c.categoria.nome,
       categoriaTipo: c.categoria.tipo,
       consolidarPorObjeto: c.categoria.consolidarPorObjeto,
+      modalidade,
       setorTecnicoId: c.setorTecnicoId,
       setorTecnicoNome: c.setorTecnico.nome,
       tituloObjeto,
@@ -113,6 +119,25 @@ export default async function SetorTecnicoHomePage({
       imrHabilitadoManualmente: c.imrHabilitadoManualmente,
       devolucaoParecerProad: c.devolucaoParecerProad ?? null,
       bloqueadoAlteracao,
+      renovacaoStatus: c.renovacaoStatus ?? null,
+      renovacaoPrazoMeses: c.renovacaoPrazoMeses ?? null,
+      renovacaoNovaVigenciaFim: c.renovacaoNovaVigenciaFim?.toISOString() ?? null,
+      renovacaoJustificativa: c.renovacaoJustificativa ?? null,
+      renovacaoConfirmadaEm: c.renovacaoConfirmadaEm?.toISOString() ?? null,
+      renovacaoConfirmadaPorNome: c.renovacaoConfirmadaPorNome ?? null,
+      sgcContratoId: c.sgcContratoId ?? null,
+      sgcNumeroContrato: c.sgcNumeroContrato ?? null,
+      sgcFornecedorNome: c.sgcFornecedorNome ?? null,
+      sgcStatusContrato: c.sgcStatusContrato ?? null,
+      sgcVigenciaInicio: c.sgcVigenciaInicio?.toISOString() ?? null,
+      sgcVigenciaFim: c.sgcVigenciaFim?.toISOString() ?? null,
+      sgcValorAnualizado: c.sgcValorAnualizado != null ? Number(c.sgcValorAnualizado) : null,
+      execucaoValorAtestado: Number(c.execucaoValorAtestado ?? 0),
+      execucaoValorEmAteste: Number(c.execucaoValorEmAteste ?? 0),
+      execucaoValorPago: Number(c.execucaoValorPago ?? 0),
+      execucaoQtdMedicoes: c.execucaoQtdMedicoes ?? 0,
+      execucaoQtdEntregas: c.execucaoQtdEntregas ?? 0,
+      execucaoUltimaNf: c.execucaoUltimaNf ?? null,
       itens: [
         ...c.itensDfd.map((it) => ({
           origem: "dfd" as const,

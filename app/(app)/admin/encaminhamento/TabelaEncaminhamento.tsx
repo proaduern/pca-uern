@@ -11,6 +11,7 @@ import {
   type PayloadEncaminharDemandaCompilada,
 } from "@/lib/actions/admin";
 import { brl } from "@/lib/formato";
+import BarraExecucaoSgc from "@/app/(app)/BarraExecucaoSgc";
 import {
   Send,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
   RotateCcw,
   Layers,
   CornerUpLeft,
+  RefreshCw,
 } from "lucide-react";
 
 export interface SetorTecnicoOption {
@@ -58,6 +60,15 @@ export interface DemandaCompiladaEncaminhamento {
   processoSeiSugerido: string | null;
   itensDfdIds: string[];
   bloqueadoReversao: boolean;
+  renovacaoStatus?: string | null;
+  sgcNumeroContrato?: string | null;
+  sgcStatusContrato?: string | null;
+  execucaoValorAtestado?: number;
+  execucaoValorEmAteste?: number;
+  execucaoValorPago?: number;
+  execucaoQtdMedicoes?: number;
+  execucaoQtdEntregas?: number;
+  execucaoUltimaNf?: string | null;
 }
 
 const BLOCO_LABEL: Record<DemandaCompiladaEncaminhamento["bloco"], string> = {
@@ -510,6 +521,20 @@ export default function TabelaEncaminhamento({
                     <td className="px-3 py-3 align-top">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-slate-900">{d.tituloObjeto}</span>
+                        {d.renovacaoStatus === "CONFIRMADA_PRORROGACAO" && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              d.sgcStatusContrato && d.sgcStatusContrato !== "ATIVO"
+                                ? "border-red-300 bg-red-100 text-red-900"
+                                : "border-emerald-300 bg-emerald-100 text-emerald-900"
+                            }`}
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            {d.sgcStatusContrato && d.sgcStatusContrato !== "ATIVO"
+                              ? `Alerta SGC (${d.sgcStatusContrato}) — CT ${d.sgcNumeroContrato || "SGC"}`
+                              : `Resolvida — Renovação (${d.sgcNumeroContrato || "SGC"})`}
+                          </span>
+                        )}
                         {devolvida && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                             <CornerUpLeft className="h-3 w-3" />
@@ -570,6 +595,24 @@ export default function TabelaEncaminhamento({
                       <div className="text-[11px] text-slate-500">
                         {d.qtdItens} item(ns) • {d.qtdDfds} DFD(s)
                       </div>
+                      {(d.sgcNumeroContrato || (d.execucaoValorAtestado ?? 0) > 0) && (
+                        <div className="mt-1.5 w-36">
+                          <BarraExecucaoSgc
+                            dados={{
+                              valorPlanejado: d.valorTotal,
+                              valorAtestado: d.execucaoValorAtestado ?? 0,
+                              valorEmAteste: d.execucaoValorEmAteste ?? 0,
+                              valorPago: d.execucaoValorPago ?? 0,
+                              qtdMedicoes: d.execucaoQtdMedicoes ?? 0,
+                              qtdEntregas: d.execucaoQtdEntregas ?? 0,
+                              ultimaNf: d.execucaoUltimaNf ?? null,
+                              sgcNumeroContrato: d.sgcNumeroContrato ?? null,
+                              sgcStatusContrato: d.sgcStatusContrato ?? null,
+                            }}
+                            compacto
+                          />
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3 align-top">
                       <select

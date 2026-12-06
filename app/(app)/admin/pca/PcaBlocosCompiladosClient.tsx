@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { brl } from "@/lib/formato";
 import { totaisConsolidado, type LinhaCompiladaPca } from "@/lib/pca-consolidado";
 import CodigoPncpLinhaCompiladaInput from "./CodigoPncpLinhaCompiladaInput";
+import BarraExecucaoSgc from "@/app/(app)/BarraExecucaoSgc";
 
 type FiltroPncp = "TODAS" | "COM_PNCP" | "SEM_PNCP";
 type FiltroBloco = "TODOS" | "BLOCO_1" | "BLOCO_2" | "BLOCO_3";
@@ -226,6 +227,9 @@ function TabelaBlocoCompilado({
               >
                 ID do PNCP ({ano}) ↕
               </th>
+              <th className="px-2.5 py-2 font-medium whitespace-nowrap">
+                Execução (SGC)
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -239,7 +243,22 @@ function TabelaBlocoCompilado({
                   {l.classificacaoRubrica}
                 </td>
                 <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">
-                  {l.modalidade}
+                  <div>{l.modalidade}</div>
+                  {l.execucaoSgc?.renovacaoStatus === "CONFIRMADA_PRORROGACAO" && (
+                    <span
+                      className={`mt-0.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        l.execucaoSgc.sgcStatusContrato &&
+                        l.execucaoSgc.sgcStatusContrato !== "ATIVO"
+                          ? "bg-red-100 text-red-800"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      {l.execucaoSgc.sgcStatusContrato &&
+                      l.execucaoSgc.sgcStatusContrato !== "ATIVO"
+                        ? "Contrato encerrado SGC!"
+                        : "Renovação confirmada"}
+                    </span>
+                  )}
                 </td>
                 {mostrarColunaCategoriaBase && (
                   <td className="px-2.5 py-2 text-slate-700 font-medium">
@@ -277,6 +296,22 @@ function TabelaBlocoCompilado({
                     ehAgrupadoPorCategoria={l.ehAgrupadoPorCategoria}
                     valorInicial={l.codigoPncp ?? ""}
                     ano={ano}
+                  />
+                </td>
+                <td className="px-2.5 py-2">
+                  <BarraExecucaoSgc
+                    compacto
+                    dados={{
+                      valorPlanejado: l.total,
+                      valorAtestado: l.execucaoSgc?.valorAtestado ?? 0,
+                      valorEmAteste: l.execucaoSgc?.valorEmAteste ?? 0,
+                      valorPago: l.execucaoSgc?.valorPago ?? 0,
+                      qtdMedicoes: l.execucaoSgc?.qtdMedicoes ?? 0,
+                      qtdEntregas: l.execucaoSgc?.qtdEntregas ?? 0,
+                      sgcNumeroContrato: l.execucaoSgc?.sgcNumeroContrato ?? null,
+                      sgcStatusContrato: l.execucaoSgc?.sgcStatusContrato ?? null,
+                      ultimaNf: l.execucaoSgc?.ultimaNf ?? null,
+                    }}
                   />
                 </td>
               </tr>

@@ -190,6 +190,15 @@ export default async function AdminEncaminhamentoPage() {
       processoSeiSugerido: c.processoSEI,
       itensDfdIds: c.itensDfd.map((i) => i.id),
       bloqueadoReversao,
+      renovacaoStatus: c.renovacaoStatus ?? null,
+      sgcNumeroContrato: c.sgcNumeroContrato ?? null,
+      sgcStatusContrato: c.sgcStatusContrato ?? null,
+      execucaoValorAtestado: Number(c.execucaoValorAtestado ?? 0),
+      execucaoValorEmAteste: Number(c.execucaoValorEmAteste ?? 0),
+      execucaoValorPago: Number(c.execucaoValorPago ?? 0),
+      execucaoQtdMedicoes: c.execucaoQtdMedicoes ?? 0,
+      execucaoQtdEntregas: c.execucaoQtdEntregas ?? 0,
+      execucaoUltimaNf: c.execucaoUltimaNf ?? null,
     };
   });
 

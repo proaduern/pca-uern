@@ -252,7 +252,12 @@ export async function obterKpisLicitacao(pcaAno?: number): Promise<KpisLicitacao
   const METAS = paramsConfig.metas;
   const LIMIARES = paramsConfig.limiares;
 
-  const whereConsolidacao: any = {};
+  const whereConsolidacao: any = {
+    // Demandas resolvidas por prorrogação contratual (vinculadas ao SGC) não tramitam por ETP/Licitação
+    NOT: {
+      renovacaoStatus: "CONFIRMADA_PRORROGACAO",
+    },
+  };
   if (pcaAno) {
     whereConsolidacao.pcaAno = pcaAno;
   }

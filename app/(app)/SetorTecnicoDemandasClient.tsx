@@ -19,7 +19,24 @@ import {
   FileEdit,
   FileText,
   Layers,
+  RefreshCw,
+  ShieldAlert,
+  Link2,
 } from "lucide-react";
+import BarraExecucaoSgc from "./BarraExecucaoSgc";
+import ModalRenovacaoContratual from "./ModalRenovacaoContratual";
+import {
+  contratoRenovadoFoiEncerradoNoSgc,
+  renovacaoEstaResolvida,
+  type ModalidadeConsolidacao,
+} from "@/lib/renovacao-contratual";
+
+function fmtDataIsoBr(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("pt-BR", { timeZone: "UTC" });
+}
 
 export interface ItemResumoParaSeparacao {
   origem: "dfd" | "tecnico";
@@ -33,10 +50,12 @@ export interface ItemResumoParaSeparacao {
 
 export interface DemandaSetorTecnicoRow {
   id: string;
+  pcaAno: number;
   categoriaId: string;
   categoriaNome: string;
   categoriaTipo: "MATERIAL" | "SERVICO";
   consolidarPorObjeto: boolean;
+  modalidade: ModalidadeConsolidacao;
   setorTecnicoId: string;
   setorTecnicoNome: string;
   tituloObjeto: string;
@@ -52,6 +71,25 @@ export interface DemandaSetorTecnicoRow {
   imrHabilitadoManualmente: boolean;
   devolucaoParecerProad?: string | null;
   bloqueadoAlteracao: boolean;
+  renovacaoStatus?: string | null;
+  renovacaoPrazoMeses?: number | null;
+  renovacaoNovaVigenciaFim?: string | null;
+  renovacaoJustificativa?: string | null;
+  renovacaoConfirmadaEm?: string | null;
+  renovacaoConfirmadaPorNome?: string | null;
+  sgcContratoId?: string | null;
+  sgcNumeroContrato?: string | null;
+  sgcFornecedorNome?: string | null;
+  sgcStatusContrato?: string | null;
+  sgcVigenciaInicio?: string | null;
+  sgcVigenciaFim?: string | null;
+  sgcValorAnualizado?: number | null;
+  execucaoValorAtestado?: number;
+  execucaoValorEmAteste?: number;
+  execucaoValorPago?: number;
+  execucaoQtdMedicoes?: number;
+  execucaoQtdEntregas?: number;
+  execucaoUltimaNf?: string | null;
   itens: ItemResumoParaSeparacao[];
 }
 
@@ -72,9 +110,18 @@ export default function SetorTecnicoDemandasClient({
   const [isPending, startTransition] = useTransition();
   const [busca, setBusca] = useState("");
   const [filtroTipo, setFiltroTipo] = useState<"TODOS" | "MATERIAL" | "SERVICO">("TODOS");
+  const [filtroSituacao, setFiltroSituacao] = useState<
+    "TODAS" | "PENDENTES" | "RENOVACOES" | "RESOLVIDAS_RENOVACAO"
+  >("TODAS");
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
+
+  // Modal de Confirmação de Renovação Contratual (Integrado ao SGC)
+  const [renovacaoAlvo, setRenovacaoAlvo] = useState<{
+    demanda: DemandaSetorTecnicoRow;
+    modoInicial: "PRORROGAR" | "NAO_PRORROGAR";
+  } | null>(null);
 
   // Modal de Agrupar (Juntar em uma única licitação)
   const [modalAgruparAberto, setModalAgruparAberto] = useState(false);
@@ -93,6 +140,18 @@ export default function SetorTecnicoDemandasClient({
 
   const filtradas = demandas.filter((d) => {
     if (filtroTipo !== "TODOS" && d.categoriaTipo !== filtroTipo) return false;
+    const resolvidaRenov = renovacaoEstaResolvida(d);
+    if (filtroSituacao === "PENDENTES" && (resolvidaRenov || d.statusEtp === "FINALIZADO")) {
+      return false;
+    }
+    if (
+      filtroSituacao === "RENOVACOES" &&
+      d.modalidade === "NOVA" &&
+      !d.renovacaoStatus
+    ) {
+      return false;
+    }
+    if (filtroSituacao === "RESOLVIDAS_RENOVACAO" && !resolvidaRenov) return false;
     if (!busca.trim()) return true;
     const q = busca.toLowerCase();
     return (
@@ -101,9 +160,17 @@ export default function SetorTecnicoDemandasClient({
       d.processoSEI.toLowerCase().includes(q) ||
       d.setorTecnicoNome.toLowerCase().includes(q) ||
       d.unidadesResumo.toLowerCase().includes(q) ||
+      (d.sgcNumeroContrato ?? "").toLowerCase().includes(q) ||
       d.codigosPncp.some((c) => c.toLowerCase().includes(q))
     );
   });
+
+  const totalResolvidasRenovacao = demandas.filter((d) => renovacaoEstaResolvida(d)).length;
+  const totalRenovacoesPendentes = demandas.filter(
+    (d) =>
+      (d.modalidade === "RENOVACAO" || d.modalidade === "DIVERSOS") &&
+      !d.renovacaoStatus,
+  ).length;
 
   const demandasSelecionadas = demandas.filter((d) => selecionadas.has(d.id));
   const idsPncpUnidosPreview = [
@@ -240,6 +307,22 @@ export default function SetorTecnicoDemandasClient({
             <option value="MATERIAL">Somente Bens / Materiais</option>
             <option value="SERVICO">Somente Serviços</option>
           </select>
+          <select
+            value={filtroSituacao}
+            onChange={(e) => setFiltroSituacao(e.target.value as typeof filtroSituacao)}
+            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="TODAS">Situação: Todas ({demandas.length})</option>
+            <option value="PENDENTES">
+              Em aberto / Pendentes ({demandas.length - totalResolvidasRenovacao})
+            </option>
+            <option value="RENOVACOES">
+              Renovações Contratuais ({totalRenovacoesPendentes} pendentes)
+            </option>
+            <option value="RESOLVIDAS_RENOVACAO">
+              Resolvidas via Renovação SGC ({totalResolvidasRenovacao})
+            </option>
+          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -331,11 +414,36 @@ export default function SetorTecnicoDemandasClient({
                             Individual no PCA
                           </span>
                         )}
+                        {(d.modalidade === "RENOVACAO" || d.modalidade === "DIVERSOS") && (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 border border-emerald-200">
+                            <RefreshCw className="h-2.5 w-2.5" />
+                            {d.modalidade === "RENOVACAO"
+                              ? "Renovação Contratual"
+                              : "Renovação / Diversos"}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-[11px] text-slate-500">
                         SEI: <span className="font-mono text-slate-700">{d.processoSEI}</span> • Origem:{" "}
                         {d.unidadesResumo}
                       </div>
+                      {(d.sgcNumeroContrato || (d.execucaoValorAtestado ?? 0) > 0) && (
+                        <div className="mt-2 max-w-md rounded-xl border border-slate-200 bg-slate-50/70 p-2">
+                          <BarraExecucaoSgc
+                            dados={{
+                              valorPlanejado: d.valorTotal,
+                              valorAtestado: d.execucaoValorAtestado ?? 0,
+                              valorEmAteste: d.execucaoValorEmAteste ?? 0,
+                              valorPago: d.execucaoValorPago ?? 0,
+                              qtdMedicoes: d.execucaoQtdMedicoes ?? 0,
+                              qtdEntregas: d.execucaoQtdEntregas ?? 0,
+                              sgcNumeroContrato: d.sgcNumeroContrato,
+                              sgcStatusContrato: d.sgcStatusContrato,
+                              ultimaNf: d.execucaoUltimaNf,
+                            }}
+                          />
+                        </div>
+                      )}
                     </td>
                     {isAdmin && (
                       <td className="px-3 py-3 align-top font-medium text-slate-700">
@@ -370,7 +478,134 @@ export default function SetorTecnicoDemandasClient({
                       <div className="text-[11px] text-slate-500">{d.qtdItens} item(ns)</div>
                     </td>
                     <td className="px-3 py-3 align-top">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      {/* ESTADO 1: Renovação Contratual Confirmada e Vinculada ao SGC */}
+                      {d.renovacaoStatus === "CONFIRMADA_PRORROGACAO" ? (
+                        <div className="space-y-2">
+                          {contratoRenovadoFoiEncerradoNoSgc(d) ? (
+                            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-red-900 space-y-1.5">
+                              <div className="flex items-center gap-1.5 font-bold">
+                                <ShieldAlert className="h-4 w-4 text-red-700" />
+                                Contrato encerrado/rescindido no SGC ({d.sgcStatusContrato}) — Reabra para Nova Licitação!
+                              </div>
+                              <p className="text-[11px]">
+                                O {d.sgcNumeroContrato} foi alterado para{" "}
+                                <strong>{d.sgcStatusContrato}</strong> no SGC. Clique abaixo para
+                                reverter e liberar DFD Consolidado, ETP e IMR.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRenovacaoAlvo({ demanda: d, modoInicial: "NAO_PRORROGAR" })
+                                }
+                                className="rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-700"
+                              >
+                                Reverter para Nova Licitação (Abrir DFD/ETP)
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 p-3 text-emerald-950 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                                  Resolvida para fins de PCA — Renovação Confirmada
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-sky-800 border border-sky-200">
+                                  <Link2 className="h-2.5 w-2.5" />
+                                  Sincronizado SGC
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 gap-1 text-[11px] sm:grid-cols-2">
+                                <div>
+                                  <strong>Contrato SGC:</strong> {d.sgcNumeroContrato || "—"}
+                                </div>
+                                <div>
+                                  <strong>Vigência atual (SGC):</strong>{" "}
+                                  {fmtDataIsoBr(d.sgcVigenciaInicio)} a{" "}
+                                  {fmtDataIsoBr(d.sgcVigenciaFim)}
+                                </div>
+                                <div>
+                                  <strong>Prorrogação:</strong> +{d.renovacaoPrazoMeses ?? 12} meses
+                                  (até {fmtDataIsoBr(d.renovacaoNovaVigenciaFim)})
+                                </div>
+                                <div>
+                                  <strong>Confirmado por:</strong>{" "}
+                                  {d.renovacaoConfirmadaPorNome || d.setorTecnicoNome}
+                                </div>
+                              </div>
+                              <p className="text-[10px] text-emerald-800">
+                                Dispensados DFD Consolidado, ETP, Mapa de Riscos e IMR para o PCA{" "}
+                                {d.pcaAno}.
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRenovacaoAlvo({ demanda: d, modoInicial: "PRORROGAR" })
+                                  }
+                                  className="rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                >
+                                  Atualizar dados da renovação
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRenovacaoAlvo({ demanda: d, modoInicial: "NAO_PRORROGAR" })
+                                  }
+                                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
+                                >
+                                  Reverter para Nova Licitação
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          {/* BANNER EM DESTAQUE (P1+P2): Demandas marcadas como Renovação Contratual ou Diversos */}
+                          {(d.modalidade === "RENOVACAO" || d.modalidade === "DIVERSOS") &&
+                            d.renovacaoStatus !== "NAO_PRORROGARA_NOVA_LICITACAO" &&
+                            !d.bloqueadoAlteracao && (
+                              <div className="mb-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-950">
+                                <p className="font-semibold text-emerald-900">
+                                  Demanda registrada no PCA como Renovação Contratual — se o
+                                  contrato no SGC for prorrogado, dispensa DFD Consolidado, ETP e
+                                  IMR.
+                                </p>
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRenovacaoAlvo({ demanda: d, modoInicial: "PRORROGAR" })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    Confirmar Renovação / Informar Prorrogação
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRenovacaoAlvo({
+                                        demanda: d,
+                                        modoInicial: "NAO_PRORROGAR",
+                                      })
+                                    }
+                                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
+                                  >
+                                    Não prorrogará (Seguir Nova Licitação)
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                          {d.renovacaoStatus === "NAO_PRORROGARA_NOVA_LICITACAO" && (
+                            <div className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                              <strong>Contrato não será prorrogado (Nova Licitação):</strong>{" "}
+                              {d.renovacaoJustificativa}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/consolidacao/${d.categoriaId}/dfd/${d.id}`}
                           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
@@ -474,7 +709,24 @@ export default function SetorTecnicoDemandasClient({
                             <span>Informar incompetência técnica</span>
                           </button>
                         )}
+                        {/* P1 + P2: Opção secundária discreta para registrar contrato vigente (serviços ou fornecimentos contínuos) */}
+                        {!d.bloqueadoAlteracao &&
+                          d.modalidade === "NOVA" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRenovacaoAlvo({ demanda: d, modoInicial: "PRORROGAR" })
+                              }
+                              title="Caso exista contrato vigente no SGC para este serviço ou fornecimento contínuo que será prorrogado."
+                              className="inline-flex items-center gap-1 text-emerald-700 underline hover:text-emerald-900"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Registrar como Renovação Contratual</span>
+                            </button>
+                          )}
                       </div>
+                      </>
+                      )}
                       {d.devolucaoParecerProad && (
                         <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-950">
                           <strong>Parecer PROAD (competência mantida):</strong>{" "}
@@ -733,6 +985,20 @@ export default function SetorTecnicoDemandasClient({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal: Confirmação de Renovação Contratual (Integrada ao SGC) */}
+      {renovacaoAlvo && (
+        <ModalRenovacaoContratual
+          demanda={renovacaoAlvo.demanda}
+          modoInicial={renovacaoAlvo.modoInicial}
+          onFechar={() => setRenovacaoAlvo(null)}
+          onSucesso={(msg) => {
+            setRenovacaoAlvo(null);
+            setErro(null);
+            setSucesso(msg);
+          }}
+        />
       )}
     </div>
   );

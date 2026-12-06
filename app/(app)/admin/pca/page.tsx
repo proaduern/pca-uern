@@ -38,7 +38,21 @@ export default async function PcaPage() {
       include: {
         categoria: { include: { setorTecnico: { select: { nome: true } } } },
         dfd: { include: { unidade: { select: { nome: true } } } },
-        consolidacaoTecnica: { select: { codigoPca: true } },
+        consolidacaoTecnica: {
+          select: {
+            id: true,
+            codigoPca: true,
+            renovacaoStatus: true,
+            sgcNumeroContrato: true,
+            sgcStatusContrato: true,
+            execucaoValorAtestado: true,
+            execucaoValorEmAteste: true,
+            execucaoValorPago: true,
+            execucaoQtdMedicoes: true,
+            execucaoQtdEntregas: true,
+            execucaoUltimaNf: true,
+          },
+        },
       },
     }),
     prisma.dfd.groupBy({
@@ -149,6 +163,39 @@ export default async function PcaPage() {
           })),
         );
 
+        // Enriquecimento de cada linha compilada com a execução real (SGC) das consolidações vinculadas
+        const itemPorIdMap = new Map(itensDoAno.map((it) => [it.id, it]));
+        for (const linha of linhasCompiladas) {
+          const consUnicas = new Map<string, NonNullable<(typeof itensDoAno)[number]["consolidacaoTecnica"]>>();
+          for (const itId of linha.itensDfdIds) {
+            const c = itemPorIdMap.get(itId)?.consolidacaoTecnica;
+            if (c && !consUnicas.has(c.id)) consUnicas.set(c.id, c);
+          }
+          if (consUnicas.size > 0) {
+            const arr = [...consUnicas.values()];
+            const principal = arr.find((x) => x.sgcNumeroContrato) ?? arr[0];
+            linha.execucaoSgc = {
+              valorAtestado: arr.reduce((s, x) => s + Number(x.execucaoValorAtestado ?? 0), 0),
+              valorEmAteste: arr.reduce((s, x) => s + Number(x.execucaoValorEmAteste ?? 0), 0),
+              valorPago: arr.reduce((s, x) => s + Number(x.execucaoValorPago ?? 0), 0),
+              qtdMedicoes: arr.reduce((s, x) => s + Number(x.execucaoQtdMedicoes ?? 0), 0),
+              qtdEntregas: arr.reduce((s, x) => s + Number(x.execucaoQtdEntregas ?? 0), 0),
+              sgcNumeroContrato: principal.sgcNumeroContrato ?? null,
+              sgcStatusContrato: principal.sgcStatusContrato ?? null,
+              ultimaNf: principal.execucaoUltimaNf ?? null,
+              renovacaoStatus: principal.renovacaoStatus ?? null,
+            };
+          }
+        }
+
+        const totalExecutadoAno = linhasCompiladas.reduce(
+          (s, l) => s + (l.execucaoSgc?.valorAtestado ?? 0),
+          0,
+        );
+        const totalRenovacoesConfirmadasAno = linhasCompiladas.filter(
+          (l) => l.execucaoSgc?.renovacaoStatus === "CONFIRMADA_PRORROGACAO",
+        ).length;
+
         const totaisAno = totaisConsolidado(linhasCompiladas);
         let fonte500GeralAno = 0;
         for (const it of itensDoAno) {
@@ -231,6 +278,16 @@ export default async function PcaPage() {
                   </strong>{" "}
                   • Total compilado no PCA {pca.ano}:{" "}
                   <strong>{linhasCompiladas.length} linhas</strong>
+                  {" "}• Renovações confirmadas (SGC):{" "}
+                  <strong className="text-emerald-700">{totalRenovacoesConfirmadasAno}</strong>
+                  {" "}• Executado SGC:{" "}
+                  <strong className="text-indigo-700">
+                    {brl(totalExecutadoAno)} (
+                    {totaisAno.total > 0
+                      ? ((totalExecutadoAno / totaisAno.total) * 100).toFixed(1)
+                      : "0.0"}
+                    %)
+                  </strong>
                 </p>
               </div>
               {linhasCompiladas.length > 0 && (
