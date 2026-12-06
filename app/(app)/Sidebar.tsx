@@ -65,7 +65,7 @@ export default function Sidebar({
   const pathname = usePathname();
 
   return (
-    <aside className="w-64 flex-shrink-0 border-r border-slate-800 bg-slate-900 text-slate-300 min-h-[calc(100vh-4rem)] flex flex-col">
+    <aside className="w-64 flex-shrink-0 border-r border-slate-800 bg-slate-900 text-slate-300 min-h-[calc(100vh-54px)] flex flex-col">
       <div className="flex-1 space-y-1 p-4">
         <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
           {tipo === "ADMIN" ? "Módulos do Sistema" : "Menu"}

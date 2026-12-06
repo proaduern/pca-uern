@@ -135,15 +135,6 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
           />
           Abertura extra geral (ignora janela de datas para todas as unidades)
         </label>
-        <label className="flex items-center gap-1">
-          <input
-            type="checkbox"
-            defaultChecked={pca.concluido}
-            disabled={isPending}
-            onChange={(e) => executar(() => toggleConcluidoAction(pca.ano, e.target.checked))}
-          />
-          Concluído (bloqueia novos lançamentos)
-        </label>
       </div>
 
       {editandoPca && (
@@ -221,51 +212,93 @@ export default function PcaAcoes({ pca }: { pca: PcaResumo }) {
         </form>
       )}
 
-      {/* Painel de Conclusão do PCA (somente conclui/fecha o PCA; encaminhamento ocorre no menu Encaminhamento aos Setores) */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          executar(
-            () => publicarPcaEEncaminharParaEtpAction(fd),
-            `PCA ${pca.ano} concluído com sucesso! Agora utilize o menu "Encaminhamento aos Setores" para distribuir as demandas compiladas aos Setores Técnicos.`,
-          );
-        }}
-        className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs"
-      >
-        <input type="hidden" name="ano" value={pca.ano} />
-        <div className="flex-1 min-w-[16rem]">
-          <p className="font-semibold text-indigo-950">
-            Conclusão Oficial do PCA {pca.ano}
-          </p>
-          <p className="mt-0.5 text-[11px] text-indigo-800">
-            Valida que todos os DFDs primários foram analisados e que todas as linhas compiladas possuem ID do PNCP (ex.: 925543-XX/{pca.ano}), concluindo o PCA. O encaminhamento aos Setores Técnicos é feito separadamente no menu <strong>Encaminhamento aos Setores</strong>.
-          </p>
+      {/* Painel de Conclusão / Reabertura Oficial do PCA */}
+      {pca.concluido ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-emerald-300 bg-emerald-50/80 p-3.5 text-xs">
+          <div className="flex-1 min-w-[16rem]">
+            <p className="font-bold text-emerald-950">
+              ✓ PCA {pca.ano} Concluído e Fechado para Novos Lançamentos
+            </p>
+            <p className="mt-0.5 text-[11px] text-emerald-900">
+              O PCA {pca.ano} está oficialmente fechado. O botão <strong>Concluir PCA</strong> permanece desativado enquanto o exercício estiver concluído. Caso precise ajustar algum item, valor ou ID PNCP, clique em <strong>Revisar / Reabrir PCA</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled
+              className="rounded-lg border border-slate-300 bg-slate-200 px-3 py-1.5 font-bold text-slate-500 cursor-not-allowed"
+            >
+              ✓ PCA Concluído
+            </button>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Deseja reabrir o PCA ${pca.ano} para revisão? Novos lançamentos e ajustes voltarão a ser permitidos até que você conclua o PCA novamente.`,
+                  )
+                ) {
+                  return;
+                }
+                executar(
+                  () => toggleConcluidoAction(pca.ano, false),
+                  `PCA ${pca.ano} reaberto para revisão com sucesso. Após concluir os ajustes, clique em "Concluir PCA" novamente.`,
+                );
+              }}
+              className="rounded-lg border border-amber-500 bg-amber-50 px-3 py-1.5 font-bold text-amber-950 hover:bg-amber-100 disabled:opacity-60"
+            >
+              {isPending ? "Reabrindo..." : "Revisar / Reabrir PCA"}
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="submit"
-            disabled={isPending}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-          >
-            {isPending ? "Validando IDs PNCP e concluindo..." : "Concluir PCA"}
-          </button>
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={() =>
-              executar(
-                () => publicarPcaViaApiPncpAction(pca.ano),
-                `PCA ${pca.ano} publicado via API do PNCP e concluído! Prossiga no menu "Encaminhamento aos Setores".`,
-              )
-            }
-            title="Requer credenciais de integrador do PNCP configuradas pela STI/UERN"
-            className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
-          >
-            Publicar PCA no PNCP (API Direta)
-          </button>
-        </div>
-      </form>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            executar(
+              () => publicarPcaEEncaminharParaEtpAction(fd),
+              `PCA ${pca.ano} concluído e fechado com sucesso! Agora utilize o menu "Encaminhamento aos Setores" para distribuir as demandas compiladas aos Setores Técnicos.`,
+            );
+          }}
+          className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs"
+        >
+          <input type="hidden" name="ano" value={pca.ano} />
+          <div className="flex-1 min-w-[16rem]">
+            <p className="font-semibold text-indigo-950">
+              Conclusão Oficial do PCA {pca.ano} (Em Revisão / Aberto)
+            </p>
+            <p className="mt-0.5 text-[11px] text-indigo-800">
+              Valida que todos os DFDs primários foram analisados e que todas as linhas compiladas possuem ID do PNCP (ex.: 925543-XX/{pca.ano}), concluindo e fechando o PCA. O encaminhamento aos Setores Técnicos é feito separadamente no menu <strong>Encaminhamento aos Setores</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded-lg bg-[#353C7C] px-3.5 py-1.5 font-bold text-white hover:bg-[#1F294D] disabled:opacity-60"
+            >
+              {isPending ? "Validando IDs PNCP e concluindo..." : "Concluir PCA"}
+            </button>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() =>
+                executar(
+                  () => publicarPcaViaApiPncpAction(pca.ano),
+                  `PCA ${pca.ano} publicado via API do PNCP e concluído! Prossiga no menu "Encaminhamento aos Setores".`,
+                )
+              }
+              title="Requer credenciais de integrador do PNCP configuradas pela STI/UERN"
+              className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+            >
+              Publicar PCA no PNCP (API Direta)
+            </button>
+          </div>
+        </form>
+      )}
 
       {erro && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">

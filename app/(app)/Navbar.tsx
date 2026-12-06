@@ -16,40 +16,45 @@ export type SubsistemaCodigo =
 
 export const INFO_SUBSISTEMA: Record<
   SubsistemaCodigo,
-  { sigla: string; titulo: string; subtitulo: string; badge: string; rotaInicialAdmin: string }
+  { sigla: string; nomeCurto: string; titulo: string; subtitulo: string; badge: string; rotaInicialAdmin: string }
 > = {
   PCA: {
     sigla: "PCA",
+    nomeCurto: "Subsistema PCA",
     titulo: "Subsistema PCA UERN",
-    subtitulo: "Coleta de DFDs, Consolidação, Publicação no PNCP e Acompanhamento Item por Item",
+    subtitulo: "Plano de Contratações Anual • PROAD",
     badge: "Subsistema 01 • PCA",
     rotaInicialAdmin: "/",
   },
   ETP_RISCOS: {
     sigla: "ETP",
+    nomeCurto: "Subsistema ETP e Riscos",
     titulo: "Subsistema de ETP e Mapa de Riscos",
-    subtitulo: "Consolidação Técnica por Competência, Estudo Técnico Preliminar e Gestão de Riscos",
+    subtitulo: "Consolidação Técnica, ETP e Mapa de Riscos",
     badge: "Subsistema 02 • Setor Técnico",
     rotaInicialAdmin: "/etp-riscos",
   },
   PESQUISA_PRECOS: {
     sigla: "PP",
+    nomeCurto: "Pesquisa de Preços",
     titulo: "Subsistema de Pesquisa de Preços",
-    subtitulo: "Cotação Referencial de Mercado sobre a Lista Consolidada no ETP",
+    subtitulo: "Cotação Referencial de Mercado",
     badge: "Subsistema 03 • Pesquisa",
     rotaInicialAdmin: "/pesquisa-precos",
   },
   TERMO_REFERENCIA: {
     sigla: "TR",
+    nomeCurto: "Termo de Referência",
     titulo: "Subsistema de Termo de Referência (TR)",
-    subtitulo: "Planejamento da Contratação com Herança Automática do ETP e Pesquisa de Preços",
+    subtitulo: "Planejamento da Contratação (TR)",
     badge: "Subsistema 04 • Planejamento",
     rotaInicialAdmin: "/termo-referencia",
   },
   LICITACOES_MINUTAS: {
     sigla: "LIC",
+    nomeCurto: "Licitações e Minutas",
     titulo: "Subsistema de Minutas, Fase Jurídica e Licitações",
-    subtitulo: "Minutas (Edital/Contrato/Ata), Análise AJUR/PGE, Edital Definitivo, PNCP e Homologação Real",
+    subtitulo: "Minutas, Fase Jurídica (PGE) e Homologação",
     badge: "Subsistema 05 • Licitações",
     rotaInicialAdmin: "/licitacoes",
   },
@@ -138,48 +143,46 @@ export default function Navbar({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 flex-shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-sm md:px-8">
-      <div className="flex items-center space-x-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#003366] text-xs font-extrabold text-white shadow">
-          {infoSub.sigla}
-        </div>
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="block text-sm font-bold leading-tight text-slate-800 md:text-base">
-              {infoSub.titulo}
-            </span>
-            <span className="hidden rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold text-[#003366] sm:inline-block">
-              {infoSub.badge}
-            </span>
-          </div>
-          <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">
-            {infoSub.subtitulo}
+    <header className="sticky top-0 z-30 flex h-[54px] flex-shrink-0 items-center justify-between gap-4 border-b-[2.5px] border-[#009FDF] bg-[#353C7C] px-4 text-white shadow-md md:px-6">
+      <div className="flex items-center gap-3.5 shrink-0">
+        <Link href={tipo === "ADMIN" ? infoSub.rotaInicialAdmin : "/"} className="flex flex-col items-start leading-none group">
+          <img
+            src="/logo-uern-branca.png"
+            alt="UERN"
+            className="h-[19px] w-auto object-contain transition-opacity group-hover:opacity-90"
+          />
+          <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.13em] text-[#C7E8FA] whitespace-nowrap">
+            {infoSub.nomeCurto}
           </span>
-        </div>
+        </Link>
+        <div className="hidden h-7 w-px bg-white/20 xl:block" />
+        <span className="hidden text-xs font-semibold text-white/90 whitespace-nowrap xl:inline-block">
+          {infoSub.subtitulo}
+        </span>
       </div>
 
-      <div className="flex items-center space-x-3">
+      <div className="flex items-center gap-2.5 shrink-0">
         <a
           href="https://portal-proad.vercel.app/hub"
-          className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 hover:text-blue-700"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[11.5px] font-bold text-white transition hover:bg-white/20 whitespace-nowrap"
           title="Voltar ao Painel Geral de Sistemas (Portal PROAD)"
         >
-          <Building2 className="h-3.5 w-3.5 text-amber-600" />
+          <Building2 className="h-3.5 w-3.5 text-[#7DD3FC]" />
           <span className="hidden sm:inline">Portal PROAD</span>
         </a>
 
         {possuiMultiplosPerfis && (
-          <div className="hidden md:flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 py-1 shadow-xs">
-            <RefreshCw className={`h-3.5 w-3.5 text-indigo-700 ${alternandoPerfil ? "animate-spin" : ""}`} />
-            <span className="text-[11px] font-semibold text-indigo-900">Atuando como:</span>
+          <div className="hidden md:flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-[#1F294D]/70 px-2.5">
+            <RefreshCw className={`h-3.5 w-3.5 text-[#7DD3FC] ${alternandoPerfil ? "animate-spin" : ""}`} />
+            <span className="text-[11px] font-semibold text-white/75">Atuando como:</span>
             <select
               value={valorSelectAtual}
               disabled={alternandoPerfil}
               onChange={(e) => handleAlternarPerfil(e.target.value)}
-              className="bg-transparent text-xs font-bold text-indigo-800 focus:outline-none cursor-pointer disabled:opacity-50"
+              className="bg-transparent text-[11.5px] font-bold text-white focus:outline-none cursor-pointer disabled:opacity-50"
             >
               {listaPerfis.map((p) => (
-                <option key={p} value={p}>
+                <option key={p} value={p} className="text-slate-900">
                   {formatarRotulo(p)}
                 </option>
               ))}
@@ -188,19 +191,19 @@ export default function Navbar({
         )}
 
         {tipo === "ADMIN" && (
-          <div className="hidden lg:flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1">
-            <Layers className="h-3.5 w-3.5 text-[#003366]" />
-            <span className="text-[11px] font-semibold text-slate-600">Subsistema:</span>
+          <div className="hidden lg:flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-[#1F294D]/70 px-2.5">
+            <Layers className="h-3.5 w-3.5 text-[#7DD3FC]" />
+            <span className="text-[11px] font-semibold text-white/75">Subsistema:</span>
             <select
               value={subsistemaAtivo}
               onChange={(e) => trocarSubsistemaAdmin(e.target.value as SubsistemaCodigo)}
-              className="bg-transparent text-xs font-bold text-[#003366] focus:outline-none cursor-pointer"
+              className="bg-transparent text-[11.5px] font-bold text-white focus:outline-none cursor-pointer"
             >
-              <option value="PCA">01 • PCA (Coleta & PNCP)</option>
-              <option value="ETP_RISCOS">02 • ETP e Mapa de Riscos</option>
-              <option value="PESQUISA_PRECOS">03 • Pesquisa de Preços</option>
-              <option value="TERMO_REFERENCIA">04 • Termo de Referência (TR)</option>
-              <option value="LICITACOES_MINUTAS">05 • Minutas, PGE e Licitações</option>
+              <option value="PCA" className="text-slate-900">01 • PCA (Coleta &amp; PNCP)</option>
+              <option value="ETP_RISCOS" className="text-slate-900">02 • ETP e Mapa de Riscos</option>
+              <option value="PESQUISA_PRECOS" className="text-slate-900">03 • Pesquisa de Preços</option>
+              <option value="TERMO_REFERENCIA" className="text-slate-900">04 • Termo de Referência (TR)</option>
+              <option value="LICITACOES_MINUTAS" className="text-slate-900">05 • Minutas, PGE e Licitações</option>
             </select>
           </div>
         )}
@@ -209,16 +212,16 @@ export default function Navbar({
           (pcaAtuacao.podeTrocar ? (
             <Link
               href="/selecionar-pca"
-              className="flex items-center space-x-1.5 rounded-xl border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[11.5px] font-bold text-white transition hover:bg-white/20 whitespace-nowrap"
               title="Trocar o PCA em que você está atuando"
             >
-              <CalendarRange className="h-3.5 w-3.5" />
+              <CalendarRange className="h-3.5 w-3.5 text-[#7DD3FC]" />
               <span>PCA {pcaAtuacao.ano}</span>
               <ChevronDown className="h-3 w-3" />
             </Link>
           ) : (
-            <span className="flex items-center space-x-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600">
-              <CalendarRange className="h-3.5 w-3.5" />
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-[11.5px] font-semibold text-white/90 whitespace-nowrap">
+              <CalendarRange className="h-3.5 w-3.5 text-[#7DD3FC]" />
               <span>PCA {pcaAtuacao.ano}</span>
             </span>
           ))}
@@ -226,18 +229,18 @@ export default function Navbar({
         <div className="relative">
           <button
             onClick={() => setAberto((v) => !v)}
-            className="flex cursor-pointer items-center space-x-3 rounded-xl p-1.5 text-left transition-colors hover:bg-slate-100"
+            className="flex h-[34px] cursor-pointer items-center gap-2 rounded-lg border border-white/20 bg-white/10 pl-1.5 pr-2.5 text-left transition hover:bg-white/20"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-200 bg-blue-100 text-[#003366]">
-              <UserIcon className="h-4 w-4" />
+            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#009FDF] text-white">
+              <UserIcon className="h-3.5 w-3.5" />
             </div>
-            <div className="hidden md:block">
-              <div className="text-xs font-bold leading-tight text-slate-800">{nome}</div>
-              <div className="mt-0.5 text-[11px] font-medium leading-tight text-blue-600">
+            <div className="hidden md:block leading-tight">
+              <div className="max-w-[140px] truncate text-[11.5px] font-bold text-white">{nome}</div>
+              <div className="max-w-[140px] truncate text-[9.5px] font-medium text-[#C7E8FA]">
                 {subtitulo ? `${subtitulo} • ${ROTULO_POR_TIPO[tipo]}` : ROTULO_POR_TIPO[tipo]}
               </div>
             </div>
-            <ChevronDown className="hidden h-4 w-4 text-slate-400 md:block" />
+            <ChevronDown className="hidden h-3.5 w-3.5 text-white/75 md:block" />
           </button>
 
           {aberto && (

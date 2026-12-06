@@ -258,11 +258,22 @@ export default async function PcaPage() {
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  PCA {pca.ano}{" "}
-                  {pca.ativo && <span className="text-emerald-600">(Ativo)</span>} —
-                  Compilação e Prévia do Plano de Contratações Anual
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-[#1F294D]">
+                    PCA {pca.ano}{" "}
+                    {pca.ativo && <span className="text-emerald-600">(Ativo)</span>} —
+                    Compilação e Prévia do Plano de Contratações Anual
+                  </h2>
+                  {pca.concluido ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      ✓ PCA Concluído
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                      Em Revisão (Aberto)
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500">
                   Status dos DFDs Primários:{" "}
                   <strong className="text-emerald-700">
@@ -291,18 +302,18 @@ export default async function PcaPage() {
                 </p>
               </div>
               {linhasCompiladas.length > 0 && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`/admin/pca/${pca.ano}/consolidado-pdf`}
-                    className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#353C7C] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1F294D]"
                   >
-                    Baixar PCA Consolidado (PDF)
+                    Baixar Relatório Oficial (PDF)
                   </a>
                   <a
                     href={`/admin/pca/${pca.ano}/consolidado-xlsx`}
-                    className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
                   >
-                    Baixar PCA Consolidado (XLSX)
+                    Baixar Planilha Consolidado (XLSX)
                   </a>
                 </div>
               )}
