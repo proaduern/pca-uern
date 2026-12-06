@@ -313,7 +313,7 @@ export default async function PcaPage() {
                     href={`/admin/pca/${pca.ano}/consolidado-xlsx`}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
                   >
-                    Baixar Planilha Consolidado (XLSX)
+                    Baixar Planilha Consolidada (XLSX)
                   </a>
                 </div>
               )}
