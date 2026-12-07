@@ -24,6 +24,12 @@ function normWs(s: string | null | undefined): string {
     .toLowerCase();
 }
 
+async function runBatched<T>(items: T[], chunkSize: number, fn: (item: T) => Promise<void>) {
+  for (let i = 0; i < items.length; i += chunkSize) {
+    await Promise.all(items.slice(i, i + chunkSize).map(fn));
+  }
+}
+
 interface C4Exclusivo {
   linha: number;
   catId: string;
@@ -61,10 +67,6 @@ class DryRunSentinel extends Error {
     this.report = report;
   }
 }
-
-// =========================================================================
-// DADOS DETERMINÍSTICOS APROVADOS (C1-C4)
-// =========================================================================
 
 const BEQUERES_VIDRO = [
   {
@@ -119,7 +121,7 @@ const BEQUERES_VIDRO = [
   {
     vol: "5 L (5000 mL)",
     nomePadrao: "Béquer de vidro borossilicato, forma baixa, graduado — 5 L (5000 mL)",
-    valor: 135.5, // C1 confirmado pelo usuário
+    valor: 135.5,
     primaryCatId: "cmwrzmdqq00usnq3ktawy0xhc",
     mergeCatIds: ["cmwrzmdqq00vmnq3kc4gn5h9n"],
   },
@@ -135,7 +137,6 @@ const BEQUERES_PP = [
 ];
 
 const NOVOS_16_QUIMICA = [
-  // 13 novos limpos Laboratório - Consumo (DFD #6)
   { linha: 187, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Cloreto de amônio P.A, teor ≥ 99,5% (frasco 1 Kg)", qtd: 4, vUnit: 80.0, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11)" },
   { linha: 188, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Cloreto de cobre II dihidratado P.A ACS, teor ≥ 99,0% (frasco 250g)", qtd: 2, vUnit: 303.45, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11)" },
   { linha: 189, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Cloreto de estrôncio hexahidratado P.A ACS, teor ≥ 99,0% (frasco 250g)", qtd: 2, vUnit: 77.4, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11)" },
@@ -149,9 +150,7 @@ const NOVOS_16_QUIMICA = [
   { linha: 235, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Balão de fundo redondo de vidro com 2 bocas de junta esmerilhada", qtd: 4, vUnit: 507.6, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11) — informar capacidade volumétrica no ETP" },
   { linha: 237, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Barrilete em PVC com capacidade para 10L", qtd: 1, vUnit: 260.0, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11)" },
   { linha: 390, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Suporte giratório para pipetas, capacidade para 64 pipetas (ref. 181200 ou equivalente)", qtd: 6, vUnit: 191.0, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11)" },
-  // 1 novo equipamento (C3: L236 Manta em Laboratório - Equipamentos sem marca, DFD #10)
   { linha: 236, dfdNumero: 10, catNome: "Laboratório - Equipamentos", tipoBem: "PERMANENTE" as const, nome: "Manta de aquecimento elétrica para balão de 2 L, com controle de temperatura fora do corpo, tensão 220V", qtd: 2, vUnit: 1509.03, corr: "Acréscimo Diligência FANAT - Química (SEI 04410172.000095/2026-11) — enquadrado em Laboratório - Equipamentos sem marca" },
-  // 2 itens C2 separados conforme deliberação
   { linha: 262, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Béquer de vidro borossilicato, forma baixa, graduado — 250 mL [ITEM ESPECIAL — A VERIFICAR PELO COMITÊ]", qtd: 18, vUnit: 75.0, corr: "Item especial separado para verificação pelo Comitê Especializado quanto à embalagem/preço unitário (Diligência FANAT SEI 04410172.000095/2026-11)" },
   { linha: 186, dfdNumero: 6, catNome: "Laboratório - Consumo", tipoBem: "CONSUMO" as const, nome: "Trietanolamina P.A., teor ≥ 99,0% (frasco 1 L)", qtd: 4, vUnit: 350.0, corr: "Mantido separado pelo critério conservador de possível especificação analítica distinta (Diligência FANAT SEI 04410172.000095/2026-11)" },
 ];
@@ -191,6 +190,7 @@ export async function POST(request: Request) {
 
   let body: {
     dryRun?: boolean;
+    phase?: "core" | "c4" | "all";
     c4Payload?: { c4Exclusivos: C4Exclusivo[]; c4Livres: C4Livre[]; c4Luvas: C4Luva[] };
   } = {};
   try {
@@ -199,7 +199,8 @@ export async function POST(request: Request) {
     body = {};
   }
 
-  const dryRun = body.dryRun !== false; // default true por segurança!
+  const dryRun = body.dryRun !== false;
+  const phase = body.phase ?? "all";
   const c4Payload = body.c4Payload ?? { c4Exclusivos: [], c4Livres: [], c4Luvas: [] };
 
   const agora = new Date();
@@ -215,7 +216,7 @@ export async function POST(request: Request) {
         excluidoTecnicamente: false,
         dfd: { unidadeId, ano: 2027, status: "APROVADO" },
       },
-      include: { categoria: { select: { nome: true, tipo: true } } },
+      include: { categoria: { select: { nome: true } } },
     });
     let matGeral = 0;
     let matOp = 0;
@@ -264,15 +265,22 @@ export async function POST(request: Request) {
         });
         if (!fanat) throw new Error("Unidade FANAT não encontrada.");
 
-        const dfdsFanat = await tx.dfd.findMany({
-          where: { unidadeId: fanat.id, ano: 2027 },
-          include: { itens: { include: { categoria: true } } },
-        });
+        // BULK PRE-LOAD (4 fast queries instead of 350 round-trips!)
+        const [dfdsFanat, categorias, consolidacoes2027, allCatalogo] = await Promise.all([
+          tx.dfd.findMany({
+            where: { unidadeId: fanat.id, ano: 2027 },
+            include: { itens: { where: { excluidoTecnicamente: false } } },
+          }),
+          tx.categoria.findMany({ where: { ativa: true } }),
+          tx.consolidacaoTecnica.findMany({ where: { pcaAno: 2027 }, orderBy: { createdAt: "asc" } }),
+          tx.itemCatalogo.findMany({ where: { ativo: true } }),
+        ]);
+
         const dfdByNum = new Map(dfdsFanat.map((d) => [d.numero, d]));
         for (const d of dfdsFanat) dfdsRevalidar.add(d.id);
-
-        const categorias = await tx.categoria.findMany({ where: { ativa: true } });
         const catByNome = new Map(categorias.map((c) => [c.nome, c]));
+        const catItemById = new Map(allCatalogo.map((c) => [c.id, c]));
+        const catItemByCatAndName = new Map(allCatalogo.map((c) => [`${c.categoriaId}|||${c.item}`, c]));
 
         const catLabConsumo = catByNome.get("Laboratório - Consumo");
         const catLabEquip = catByNome.get("Laboratório - Equipamentos");
@@ -281,204 +289,164 @@ export async function POST(request: Request) {
           throw new Error("Categorias essenciais não encontradas.");
         }
 
-        // Map active ConsolidacaoTecnica + codigoPncpReferencia per category (2027)
-        const consolidacoes2027 = await tx.consolidacaoTecnica.findMany({
-          where: { pcaAno: 2027 },
-          orderBy: { createdAt: "asc" },
-        });
         const consByCatId = new Map<string, (typeof consolidacoes2027)[number]>();
         for (const c of consolidacoes2027) {
           if (!consByCatId.has(c.categoriaId)) consByCatId.set(c.categoriaId, c);
         }
 
-        // Also capture existing codigoPncpReferencia from FANAT's own items per category
         const pncpByCatId = new Map<string, string>();
-        for (const d of dfdsFanat) {
-          for (const it of d.itens) {
-            if (it.codigoPncpReferencia && !pncpByCatId.has(it.categoriaId)) {
-              pncpByCatId.set(it.categoriaId, it.codigoPncpReferencia);
-            }
-            if (it.consolidacaoTecnicaId && !consByCatId.has(it.categoriaId)) {
-              const found = consolidacoes2027.find((c) => c.id === it.consolidacaoTecnicaId);
-              if (found) consByCatId.set(it.categoriaId, found);
-            }
+        const fanatItensFlat = dfdsFanat.flatMap((d) => d.itens.map((it) => ({ ...it, dfdNumero: d.numero })));
+        for (const it of fanatItensFlat) {
+          if (it.codigoPncpReferencia && !pncpByCatId.has(it.categoriaId)) {
+            pncpByCatId.set(it.categoriaId, it.codigoPncpReferencia);
+          }
+          if (it.consolidacaoTecnicaId && !consByCatId.has(it.categoriaId)) {
+            const found = consolidacoes2027.find((c) => c.id === it.consolidacaoTecnicaId);
+            if (found) consByCatId.set(it.categoriaId, found);
           }
         }
 
         const before = await computeFanatTotals(tx, fanat.id);
 
         // ===================================================================
-        // BLOCO A: PADRONIZAÇÃO DE BÉQUERES (20 -> 14 no catálogo)
+        // PHASE CORE: BLOCOS A, B, C, D, E, F, G
         // ===================================================================
-        for (const bv of BEQUERES_VIDRO) {
-          const prim = await tx.itemCatalogo.findUnique({ where: { id: bv.primaryCatId } });
-          if (!prim) {
-            errors.push(`Béquer vidro ${bv.vol}: primaryCatId ${bv.primaryCatId} não encontrado.`);
-            continue;
-          }
-
-          // Collect all catalog names to redirect (primary + merged)
-          const oldNames = [prim.item];
-          const secRows = [];
-          for (const sid of bv.mergeCatIds) {
-            const sec = await tx.itemCatalogo.findUnique({ where: { id: sid } });
-            if (!sec) {
-              warnings.push(`Béquer vidro ${bv.vol}: mergeCatId ${sid} já não existe (pulado).`);
-            } else {
-              oldNames.push(sec.item);
-              secRows.push(sec);
+        if (phase === "core" || phase === "all") {
+          // A1) Béqueres Vidro
+          for (const bv of BEQUERES_VIDRO) {
+            const prim = catItemById.get(bv.primaryCatId);
+            if (!prim) {
+              errors.push(`Béquer vidro ${bv.vol}: primaryCatId ${bv.primaryCatId} não encontrado.`);
+              continue;
             }
-          }
+            const oldNames = [prim.item];
+            const secRows = bv.mergeCatIds.map((sid) => catItemById.get(sid)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+            for (const sec of secRows) oldNames.push(sec.item);
 
-          // Update primary catalog item
-          await tx.itemCatalogo.update({
-            where: { id: prim.id },
-            data: { item: bv.nomePadrao, valor: bv.valor, tipoBem: "CONSUMO" },
-          });
-
-          // Find all ItemDfd matching ANY of the oldNames in Laboratório - Consumo
-          const affected = await tx.itemDfd.findMany({
-            where: {
-              categoriaId: catLabConsumo.id,
-              excluidoTecnicamente: false,
-              OR: [
-                { itemCatalogoNome: { in: oldNames } },
-                { itemNomeLivre: { in: oldNames } },
-              ],
-            },
-          });
-
-          for (const it of affected) {
-            const qtd = Number(it.quantidade ?? 1);
-            const novoTotal = r2(qtd * bv.valor);
-            await tx.itemDfd.update({
-              where: { id: it.id },
-              data: {
-                itemCatalogoNome: bv.nomePadrao,
-                itemNomeLivre: null,
-                tipoBem: "CONSUMO",
-                valorUnit: bv.valor,
-                valorTotal: novoTotal,
-                itemSubstituidoNome: it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre,
-                itemSubstituidoValorUnit: it.itemSubstituidoValorUnit ?? it.valorUnit,
-                itemSubstituidoTipoBem: it.itemSubstituidoTipoBem ?? it.tipoBem,
-                substituicaoJustificativa: `Padronização de béqueres de vidro borossilicato forma baixa (${bv.vol} = R$ ${bv.valor.toFixed(2)}). ${JUSTIFICATIVA_BASE}`,
-                substituicaoEm: agora,
-              },
+            await tx.itemCatalogo.update({
+              where: { id: prim.id },
+              data: { item: bv.nomePadrao, valor: bv.valor, tipoBem: "CONSUMO" },
             });
-            if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
-            dfdsRevalidar.add(it.dfdId);
+
+            const oldSet = new Set(oldNames);
+            const affected = fanatItensFlat.filter(
+              (it) =>
+                it.categoriaId === catLabConsumo.id &&
+                (oldSet.has(it.itemCatalogoNome ?? "") || oldSet.has(it.itemNomeLivre ?? "")),
+            );
+
+            await Promise.all(
+              affected.map((it) => {
+                const qtd = Number(it.quantidade ?? 1);
+                if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
+                return tx.itemDfd.update({
+                  where: { id: it.id },
+                  data: {
+                    itemCatalogoNome: bv.nomePadrao,
+                    itemNomeLivre: null,
+                    tipoBem: "CONSUMO",
+                    valorUnit: bv.valor,
+                    valorTotal: r2(qtd * bv.valor),
+                    itemSubstituidoNome: it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre,
+                    itemSubstituidoValorUnit: it.itemSubstituidoValorUnit ?? it.valorUnit,
+                    itemSubstituidoTipoBem: it.itemSubstituidoTipoBem ?? it.tipoBem,
+                    substituicaoJustificativa: `Padronização de béqueres de vidro borossilicato forma baixa (${bv.vol} = R$ ${bv.valor.toFixed(2)}). ${JUSTIFICATIVA_BASE}`,
+                    substituicaoEm: agora,
+                  },
+                });
+              }),
+            );
+
+            for (const sec of secRows) {
+              await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
+                where: { itemCatalogoId: sec.id },
+                data: { itemCatalogoId: prim.id },
+              });
+              await tx.itemCatalogo.delete({ where: { id: sec.id } });
+            }
+            log.push(`Béquer Vidro ${bv.vol}: ${affected.length} ItemDfd -> R$ ${bv.valor.toFixed(2)} (${secRows.length} catálogos mesclados)`);
           }
 
-          // Delete merged secondary catalog rows
-          for (const sec of secRows) {
-            await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
-              where: { itemCatalogoId: sec.id },
-              data: { itemCatalogoId: prim.id },
+          // A2) Béqueres Polipropileno
+          await runBatched(BEQUERES_PP, 6, async (bp) => {
+            const ic = catItemById.get(bp.catId);
+            if (!ic) {
+              warnings.push(`Béquer PP ${bp.nomePadrao}: catId ${bp.catId} não encontrado.`);
+              return;
+            }
+            const oldLow = ic.item.toLowerCase();
+            await tx.itemCatalogo.update({
+              where: { id: ic.id },
+              data: { item: bp.nomePadrao, valor: bp.valor, tipoBem: "CONSUMO" },
             });
-            await tx.itemCatalogo.delete({ where: { id: sec.id } });
-          }
-
-          log.push(`Béquer Vidro ${bv.vol}: ${affected.length} ItemDfd padronizados para R$ ${bv.valor.toFixed(2)} (${secRows.length} catálogos mesclados)`);
-        }
-
-        // Polipropileno (6 volumetrias: padronizar nome, preservar valores)
-        for (const bp of BEQUERES_PP) {
-          const ic = await tx.itemCatalogo.findUnique({ where: { id: bp.catId } });
-          if (!ic) {
-            warnings.push(`Béquer PP ${bp.nomePadrao}: catId ${bp.catId} não encontrado.`);
-            continue;
-          }
-          const oldName = ic.item;
-          await tx.itemCatalogo.update({
-            where: { id: ic.id },
-            data: { item: bp.nomePadrao, valor: bp.valor, tipoBem: "CONSUMO" },
+            const affected = fanatItensFlat.filter(
+              (it) =>
+                it.categoriaId === catLabConsumo.id &&
+                ((it.itemCatalogoNome ?? "").toLowerCase() === oldLow || (it.itemNomeLivre ?? "").toLowerCase() === oldLow),
+            );
+            await Promise.all(
+              affected.map((it) => {
+                if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
+                return tx.itemDfd.update({
+                  where: { id: it.id },
+                  data: {
+                    itemCatalogoNome: bp.nomePadrao,
+                    itemNomeLivre: null,
+                    tipoBem: "CONSUMO",
+                    itemSubstituidoNome: it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre,
+                    substituicaoJustificativa: `Padronização de nomenclatura de béquer de polipropileno. ${JUSTIFICATIVA_BASE}`,
+                    substituicaoEm: agora,
+                  },
+                });
+              }),
+            );
+            log.push(`Béquer PP: "${ic.item}" -> "${bp.nomePadrao}" (${affected.length} ItemDfd)`);
           });
 
-          const affected = await tx.itemDfd.findMany({
-            where: {
-              categoriaId: catLabConsumo.id,
-              excluidoTecnicamente: false,
-              OR: [
-                { itemCatalogoNome: { equals: oldName, mode: "insensitive" } },
-                { itemNomeLivre: { equals: oldName, mode: "insensitive" } },
-              ],
-            },
-          });
-          for (const it of affected) {
-            await tx.itemDfd.update({
-              where: { id: it.id },
-              data: {
-                itemCatalogoNome: bp.nomePadrao,
-                itemNomeLivre: null,
-                tipoBem: "CONSUMO",
-                itemSubstituidoNome: it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre,
-                substituicaoJustificativa: `Padronização de nomenclatura de béquer de polipropileno. ${JUSTIFICATIVA_BASE}`,
-                substituicaoEm: agora,
-              },
+          // B1) Respirador Semifacial
+          const respCat = catItemById.get("cmwrzmdqp00s6nq3kl5ro3gun");
+          if (respCat) {
+            const respOld = respCat.item;
+            const respNovo =
+              "Respirador semifacial reutilizável em elastômero/silicone ajustável, equipado com par de cartuchos químicos para gases ácidos e vapores orgânicos, com CA vigente";
+            await tx.itemCatalogo.update({
+              where: { id: respCat.id },
+              data: { item: respNovo, valor: 200.0, tipoBem: "CONSUMO" },
             });
-            if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
-            dfdsRevalidar.add(it.dfdId);
+            const respItems = fanatItensFlat.filter(
+              (it) => it.categoriaId === catLabConsumo.id && (it.itemCatalogoNome === respOld || it.itemNomeLivre === respOld),
+            );
+            await Promise.all(
+              respItems.map((it) => {
+                const qtd = Number(it.quantidade ?? 1);
+                if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
+                return tx.itemDfd.update({
+                  where: { id: it.id },
+                  data: {
+                    itemCatalogoNome: respNovo,
+                    itemNomeLivre: null,
+                    valorUnit: 200.0,
+                    valorTotal: r2(qtd * 200.0),
+                    itemSubstituidoNome: it.itemSubstituidoNome ?? respOld,
+                    itemSubstituidoValorUnit: it.itemSubstituidoValorUnit ?? it.valorUnit,
+                    substituicaoJustificativa: `Padronização sem marca e unificação de preço unitário (R$ 200,00). ${JUSTIFICATIVA_BASE}`,
+                    substituicaoEm: agora,
+                  },
+                });
+              }),
+            );
+            log.push(`Respirador Semifacial: ${respItems.length} ItemDfd padronizados sem marca a R$ 200,00`);
+          } else {
+            errors.push("Respirador 3M 6200 (cmwrzmdqp00s6nq3kl5ro3gun) não encontrado.");
           }
-          log.push(`Béquer PP: "${oldName}" -> "${bp.nomePadrao}" (${affected.length} ItemDfd)`);
-        }
 
-        // ===================================================================
-        // BLOCO B: 2 UNIFICAÇÕES 100% SEGURAS (Respirador + Proveta 100mL)
-        // ===================================================================
-        // B1) Respirador Semifacial (cmwrzmdqp00s6nq3kl5ro3gun)
-        const respCat = await tx.itemCatalogo.findUnique({ where: { id: "cmwrzmdqp00s6nq3kl5ro3gun" } });
-        if (respCat) {
-          const respOld = respCat.item;
-          const respNovo =
-            "Respirador semifacial reutilizável em elastômero/silicone ajustável, equipado com par de cartuchos químicos para gases ácidos e vapores orgânicos, com CA vigente";
-          await tx.itemCatalogo.update({
-            where: { id: respCat.id },
-            data: { item: respNovo, valor: 200.0, tipoBem: "CONSUMO" },
-          });
-          const respItems = await tx.itemDfd.findMany({
-            where: {
-              categoriaId: catLabConsumo.id,
-              excluidoTecnicamente: false,
-              OR: [{ itemCatalogoNome: respOld }, { itemNomeLivre: respOld }],
-            },
-          });
-          for (const it of respItems) {
-            const qtd = Number(it.quantidade ?? 1);
-            await tx.itemDfd.update({
-              where: { id: it.id },
-              data: {
-                itemCatalogoNome: respNovo,
-                itemNomeLivre: null,
-                valorUnit: 200.0,
-                valorTotal: r2(qtd * 200.0),
-                itemSubstituidoNome: it.itemSubstituidoNome ?? respOld,
-                itemSubstituidoValorUnit: it.itemSubstituidoValorUnit ?? it.valorUnit,
-                substituicaoJustificativa: `Padronização sem marca e unificação de preço unitário (R$ 200,00). ${JUSTIFICATIVA_BASE}`,
-                substituicaoEm: agora,
-              },
-            });
-            if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
-          }
-          log.push(`Respirador Semifacial: ${respItems.length} ItemDfd padronizados sem marca a R$ 200,00`);
-        } else {
-          errors.push("Respirador 3M 6200 (cmwrzmdqp00s6nq3kl5ro3gun) não encontrado no catálogo.");
-        }
-
-        // B2) Proveta Graduada de Vidro 100 mL — ajustar APENAS L438 da FANAT (DFD #10, Qtd 3, R$ 31 -> R$ 28)
-        const dfd10 = dfdByNum.get(10);
-        if (dfd10) {
-          const provetaL438 = await tx.itemDfd.findFirst({
-            where: {
-              dfdId: dfd10.id,
-              excluidoTecnicamente: false,
-              categoriaId: catLabConsumo.id,
-              OR: [
-                { itemCatalogoNome: { contains: "Proveta Graduada de Vidro Com Base de Polipropileno 100mL", mode: "insensitive" } },
-                { itemNomeLivre: { contains: "Proveta", mode: "insensitive" } },
-              ],
-            },
-          });
+          // B2) Proveta 100 mL (somente L438 DFD #10 da FANAT)
+          const provetaL438 = fanatItensFlat.find(
+            (it) =>
+              it.dfdNumero === 10 &&
+              it.categoriaId === catLabConsumo.id &&
+              normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes("proveta"),
+          );
           if (provetaL438) {
             const qtd = Number(provetaL438.quantidade ?? 3);
             await tx.itemDfd.update({
@@ -496,134 +464,99 @@ export async function POST(request: Request) {
           } else {
             errors.push("Proveta L438 no DFD #10 da FANAT não encontrada.");
           }
-        }
 
-        // ===================================================================
-        // BLOCO C: 16 ITENS NOVOS DA QUÍMICA (14 limpos + L262 + L186)
-        // ===================================================================
-        for (const nv of NOVOS_16_QUIMICA) {
-          const dfdAlvo = dfdByNum.get(nv.dfdNumero);
-          const catAlvo = catByNome.get(nv.catNome);
-          if (!dfdAlvo || !catAlvo) {
-            errors.push(`Novo L${nv.linha}: DFD #${nv.dfdNumero} ou categoria "${nv.catNome}" não encontrado.`);
-            continue;
-          }
-
-          // Upsert catalog entry
-          await tx.itemCatalogo.upsert({
-            where: { categoriaId_item: { categoriaId: catAlvo.id, item: nv.nome } },
-            create: {
-              categoriaId: catAlvo.id,
-              item: nv.nome,
-              valor: nv.vUnit,
-              tipoBem: nv.tipoBem,
-              ativo: true,
-            },
-            update: { valor: nv.vUnit, tipoBem: nv.tipoBem, ativo: true },
-          });
-
-          // Check idempotency: skip if already added to this DFD with same name
-          const jaExiste = await tx.itemDfd.findFirst({
-            where: {
-              dfdId: dfdAlvo.id,
-              categoriaId: catAlvo.id,
-              itemCatalogoNome: nv.nome,
-              excluidoTecnicamente: false,
-            },
-          });
-          if (jaExiste) {
-            warnings.push(`Novo L${nv.linha} ("${nv.nome.slice(0, 45)}") já existe no DFD #${nv.dfdNumero} — pulado.`);
-            continue;
-          }
-
-          const cons = consByCatId.get(catAlvo.id);
-          const pncpRef = pncpByCatId.get(catAlvo.id) ?? cons?.codigoPca ?? cons?.codigosPncp?.[0] ?? null;
-          await tx.itemDfd.create({
-            data: {
-              dfdId: dfdAlvo.id,
-              tipo: "MATERIAL",
-              enquadramento: "GERAL",
-              categoriaId: catAlvo.id,
-              itemCatalogoNome: nv.nome,
-              tipoBem: nv.tipoBem,
-              quantidade: nv.qtd,
-              valorUnit: nv.vUnit,
-              valorTotal: r2(nv.qtd * nv.vUnit),
-              correlacao: nv.corr,
-              processoSeiOrigem: PROCESSO_SEI_FANAT,
-              setorSolicitanteTexto: "FANAT - Química",
-              consolidacaoTecnicaId: cons?.id ?? null,
-              codigoPncpReferencia: pncpRef,
-            },
-          });
-          if (cons?.id) consolidacoesTocar.add(cons.id);
-          log.push(`Novo L${nv.linha} -> DFD #${nv.dfdNumero} [${nv.catNome}]: ${nv.qtd} x R$ ${nv.vUnit.toFixed(2)} = R$ ${r2(nv.qtd * nv.vUnit).toFixed(2)} ("${nv.nome.slice(0, 55)}")`);
-        }
-
-        // ===================================================================
-        // BLOCO D: 9 ACRÉSCIMOS DE QTD + 1 REDUÇÃO (L457 Ímãs)
-        // ===================================================================
-        for (const aj of AJUSTES_QTD) {
-          const dfdAlvo = dfdByNum.get(aj.dfdNumero);
-          if (!dfdAlvo) {
-            errors.push(`Ajuste Qtd L${aj.linha}: DFD #${aj.dfdNumero} não encontrado.`);
-            continue;
-          }
-          const itensDfd = await tx.itemDfd.findMany({
-            where: { dfdId: dfdAlvo.id, excluidoTecnicamente: false },
-          });
-          const alvo = itensDfd.find((it) => {
-            const nm = normWs(it.itemCatalogoNome ?? it.itemNomeLivre);
-            return (
-              nm.includes(normWs(aj.matchSub)) &&
-              Math.abs(Number(it.quantidade ?? 0) - aj.qtdAntes) < 0.01 &&
-              Math.abs(Number(it.valorUnit ?? 0) - aj.vUnit) < 0.05
+          // C) 16 Novos Itens da Química
+          await runBatched(NOVOS_16_QUIMICA, 8, async (nv) => {
+            const dfdAlvo = dfdByNum.get(nv.dfdNumero);
+            const catAlvo = catByNome.get(nv.catNome);
+            if (!dfdAlvo || !catAlvo) {
+              errors.push(`Novo L${nv.linha}: DFD #${nv.dfdNumero} ou categoria "${nv.catNome}" não encontrado.`);
+              return;
+            }
+            await tx.itemCatalogo.upsert({
+              where: { categoriaId_item: { categoriaId: catAlvo.id, item: nv.nome } },
+              create: { categoriaId: catAlvo.id, item: nv.nome, valor: nv.vUnit, tipoBem: nv.tipoBem, ativo: true },
+              update: { valor: nv.vUnit, tipoBem: nv.tipoBem, ativo: true },
+            });
+            const jaExiste = fanatItensFlat.some(
+              (it) => it.dfdId === dfdAlvo.id && it.categoriaId === catAlvo.id && it.itemCatalogoNome === nv.nome,
             );
+            if (jaExiste) {
+              warnings.push(`Novo L${nv.linha} já existe no DFD #${nv.dfdNumero} — pulado.`);
+              return;
+            }
+            const cons = consByCatId.get(catAlvo.id);
+            const pncpRef = pncpByCatId.get(catAlvo.id) ?? cons?.codigoPca ?? cons?.codigosPncp?.[0] ?? null;
+            await tx.itemDfd.create({
+              data: {
+                dfdId: dfdAlvo.id,
+                tipo: "MATERIAL",
+                enquadramento: "GERAL",
+                categoriaId: catAlvo.id,
+                itemCatalogoNome: nv.nome,
+                tipoBem: nv.tipoBem,
+                quantidade: nv.qtd,
+                valorUnit: nv.vUnit,
+                valorTotal: r2(nv.qtd * nv.vUnit),
+                correlacao: nv.corr,
+                processoSeiOrigem: PROCESSO_SEI_FANAT,
+                setorSolicitanteTexto: "FANAT - Química",
+                consolidacaoTecnicaId: cons?.id ?? null,
+                codigoPncpReferencia: pncpRef,
+              },
+            });
+            if (cons?.id) consolidacoesTocar.add(cons.id);
+            log.push(`Novo L${nv.linha} -> DFD #${nv.dfdNumero} [${nv.catNome}]: ${nv.qtd} x R$ ${nv.vUnit.toFixed(2)}`);
           });
-          if (!alvo) {
-            errors.push(`Ajuste Qtd L${aj.linha} (${aj.matchSub}, Qtd ${aj.qtdAntes} x R$ ${aj.vUnit}) não encontrado no DFD #${aj.dfdNumero}.`);
-            continue;
-          }
-          const novoTot = r2(aj.qtdDepois * Number(alvo.valorUnit));
-          await tx.itemDfd.update({
-            where: { id: alvo.id },
-            data: {
-              quantidade: aj.qtdDepois,
-              valorTotal: novoTot,
-              substituicaoJustificativa: `Revisão de quantidade na Diligência FANAT (Qtd ${aj.qtdAntes} -> ${aj.qtdDepois}). ${JUSTIFICATIVA_BASE}`,
-              substituicaoEm: agora,
-            },
-          });
-          if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
-          log.push(`Ajuste Qtd L${aj.linha} (DFD #${aj.dfdNumero}): ${aj.qtdAntes} -> ${aj.qtdDepois} (R$ ${Number(alvo.valorTotal).toFixed(2)} -> R$ ${novoTot.toFixed(2)})`);
-        }
 
-        // ===================================================================
-        // BLOCO E: DESMEMBRAMENTO RESISTORES L445-L447 (DFD #10, Lab. Consumo, OP)
-        // ===================================================================
-        if (dfd10) {
-          const itens10 = await tx.itemDfd.findMany({
-            where: { dfdId: dfd10.id, excluidoTecnicamente: false },
+          // D) 9 Acréscimos + 1 Redução L457
+          await runBatched(AJUSTES_QTD, 10, async (aj) => {
+            const alvo = fanatItensFlat.find(
+              (it) =>
+                it.dfdNumero === aj.dfdNumero &&
+                normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes(normWs(aj.matchSub)) &&
+                Math.abs(Number(it.quantidade ?? 0) - aj.qtdAntes) < 0.01 &&
+                Math.abs(Number(it.valorUnit ?? 0) - aj.vUnit) < 0.05,
+            );
+            if (!alvo) {
+              errors.push(`Ajuste Qtd L${aj.linha} (${aj.matchSub}) não encontrado no DFD #${aj.dfdNumero}.`);
+              return;
+            }
+            const novoTot = r2(aj.qtdDepois * Number(alvo.valorUnit));
+            await tx.itemDfd.update({
+              where: { id: alvo.id },
+              data: {
+                quantidade: aj.qtdDepois,
+                valorTotal: novoTot,
+                substituicaoJustificativa: `Revisão de quantidade na Diligência FANAT (Qtd ${aj.qtdAntes} -> ${aj.qtdDepois}). ${JUSTIFICATIVA_BASE}`,
+                substituicaoEm: agora,
+              },
+            });
+            if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
+            log.push(`Ajuste Qtd L${aj.linha} (DFD #${aj.dfdNumero}): ${aj.qtdAntes} -> ${aj.qtdDepois}`);
           });
-          const resOrig = itens10.find((it) =>
-            normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes("resistores (100 ohms"),
+
+          // E) Desmembramento Resistores L445-L447 (DFD #10, Lab. Consumo, OP)
+          const resOrig = fanatItensFlat.find(
+            (it) => it.dfdNumero === 10 && normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes("resistores (100 ohms"),
           );
           if (!resOrig) {
-            errors.push("Item original Resistores (100 Ohms, 220 Ohms e 470 Ohms) não encontrado no DFD #10.");
+            errors.push("Item original Resistores não encontrado no DFD #10.");
           } else {
             const resSpecs = [
               "Resistor 100 Ohm, 2 W (kit com 20 unidades)",
               "Resistor 220 Ohm, 2 W (kit com 20 unidades)",
               "Resistor 4700 Ohm, 2 W (kit com 20 unidades)",
             ];
-            for (const nomeRes of resSpecs) {
-              await tx.itemCatalogo.upsert({
-                where: { categoriaId_item: { categoriaId: catLabConsumo.id, item: nomeRes } },
-                create: { categoriaId: catLabConsumo.id, item: nomeRes, valor: 16.0, tipoBem: "CONSUMO", ativo: true },
-                update: { valor: 16.0, tipoBem: "CONSUMO", ativo: true },
-              });
-            }
-            // Update original item -> Resistor 100 Ohm (1 x 16)
+            await Promise.all(
+              resSpecs.map((nomeRes) =>
+                tx.itemCatalogo.upsert({
+                  where: { categoriaId_item: { categoriaId: catLabConsumo.id, item: nomeRes } },
+                  create: { categoriaId: catLabConsumo.id, item: nomeRes, valor: 16.0, tipoBem: "CONSUMO", ativo: true },
+                  update: { valor: 16.0, tipoBem: "CONSUMO", ativo: true },
+                }),
+              ),
+            );
             await tx.itemDfd.update({
               where: { id: resOrig.id },
               data: {
@@ -640,94 +573,75 @@ export async function POST(request: Request) {
                 substituicaoEm: agora,
               },
             });
-            // Create 220 Ohm and 4700 Ohm in DFD #10 (same OP + consolidation + PNCP)
-            for (const nomeRes of resSpecs.slice(1)) {
-              await tx.itemDfd.create({
-                data: {
-                  dfdId: dfd10.id,
-                  tipo: "MATERIAL",
-                  enquadramento: resOrig.enquadramento,
-                  categoriaId: catLabConsumo.id,
-                  itemCatalogoNome: nomeRes,
-                  tipoBem: "CONSUMO",
-                  quantidade: 1,
-                  valorUnit: 16.0,
-                  valorTotal: 16.0,
-                  correlacao: resOrig.correlacao,
-                  processoSeiOrigem: resOrig.processoSeiOrigem ?? PROCESSO_SEI_FANAT,
-                  setorSolicitanteTexto: resOrig.setorSolicitanteTexto ?? "FANAT - Física",
-                  consolidacaoTecnicaId: resOrig.consolidacaoTecnicaId,
-                  codigoPncpReferencia: resOrig.codigoPncpReferencia,
-                },
-              });
-            }
-            if (resOrig.consolidacaoTecnicaId) consolidacoesTocar.add(resOrig.consolidacaoTecnicaId);
-            log.push("Desmembramento Resistores (DFD #10, Lab. Consumo, OP): 50 x R$ 16 (R$ 800) -> 3 kits x R$ 16 (R$ 48)");
-          }
-        }
-
-        // ===================================================================
-        // BLOCO F: 11 EXCLUSÕES SOLICITADAS PELA FANAT (excluidoTecnicamente = true)
-        // ===================================================================
-        const usedExclIds = new Set<string>();
-        for (const ex of EXCLUSOES_11_FANAT) {
-          const dfdAlvo = dfdByNum.get(ex.dfdNumero);
-          if (!dfdAlvo) {
-            errors.push(`Exclusão L${ex.linha}: DFD #${ex.dfdNumero} não encontrado.`);
-            continue;
-          }
-          const itensDfd = await tx.itemDfd.findMany({
-            where: { dfdId: dfdAlvo.id, excluidoTecnicamente: false },
-          });
-          const alvo = itensDfd.find((it) => {
-            if (usedExclIds.has(it.id)) return false;
-            const nm = normWs(it.itemCatalogoNome ?? it.itemNomeLivre);
-            return (
-              nm.includes(normWs(ex.matchSub)) &&
-              Math.abs(Number(it.quantidade ?? 0) - ex.qtd) < 0.01 &&
-              Math.abs(Number(it.valorUnit ?? 0) - ex.vUnit) < 0.05 &&
-              it.enquadramento === ex.enq
+            await Promise.all(
+              resSpecs.slice(1).map((nomeRes) =>
+                tx.itemDfd.create({
+                  data: {
+                    dfdId: resOrig.dfdId,
+                    tipo: "MATERIAL",
+                    enquadramento: resOrig.enquadramento,
+                    categoriaId: catLabConsumo.id,
+                    itemCatalogoNome: nomeRes,
+                    tipoBem: "CONSUMO",
+                    quantidade: 1,
+                    valorUnit: 16.0,
+                    valorTotal: 16.0,
+                    correlacao: resOrig.correlacao,
+                    processoSeiOrigem: resOrig.processoSeiOrigem ?? PROCESSO_SEI_FANAT,
+                    setorSolicitanteTexto: resOrig.setorSolicitanteTexto ?? "FANAT - Física",
+                    consolidacaoTecnicaId: resOrig.consolidacaoTecnicaId,
+                    codigoPncpReferencia: resOrig.codigoPncpReferencia,
+                  },
+                }),
+              ),
             );
-          });
-          if (!alvo) {
-            errors.push(`Exclusão L${ex.linha} (${ex.matchSub}, Qtd ${ex.qtd} x R$ ${ex.vUnit}, ${ex.enq}) não encontrada no DFD #${ex.dfdNumero}.`);
-            continue;
+            if (resOrig.consolidacaoTecnicaId) consolidacoesTocar.add(resOrig.consolidacaoTecnicaId);
+            log.push("Desmembramento Resistores (DFD #10, Lab. Consumo, OP): 50x16 -> 3x16 (R$ 48)");
           }
-          usedExclIds.add(alvo.id);
-          await tx.itemDfd.update({
-            where: { id: alvo.id },
-            data: {
-              excluidoTecnicamente: true,
-              exclusaoTecnicaJustificativa: `Exclusão por duplicidade solicitada pela própria FANAT na Diligência SEI ${PROCESSO_SEI_FANAT} (linha ${ex.linha} da planilha).`,
-              exclusaoTecnicaEm: agora,
-            },
-          });
-          if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
-          log.push(`Exclusão auditada L${ex.linha} (DFD #${ex.dfdNumero}, ${ex.enq}): -R$ ${Number(alvo.valorTotal).toFixed(2)}`);
-        }
 
-        // ===================================================================
-        // BLOCO G: MOVIMENTAÇÃO DE L14 (Formol 10% 1L) Expediente -> Lab. Consumo
-        // ===================================================================
-        const dfd11 = dfdByNum.get(11);
-        if (dfd11) {
-          const l14Item = await tx.itemDfd.findFirst({
-            where: {
-              dfdId: dfd11.id,
-              excluidoTecnicamente: false,
-              OR: [
-                { itemCatalogoNome: { contains: "Formaldeído 10%", mode: "insensitive" } },
-                { itemNomeLivre: { contains: "Formaldeído 10%", mode: "insensitive" } },
-              ],
-            },
+          // F) 11 Exclusões auditadas FANAT
+          const usedExclIds = new Set<string>();
+          const exclAlvos: { linha: number; dfdNumero: number; enq: string; item: (typeof fanatItensFlat)[number] }[] = [];
+          for (const ex of EXCLUSOES_11_FANAT) {
+            const alvo = fanatItensFlat.find(
+              (it) =>
+                !usedExclIds.has(it.id) &&
+                it.dfdNumero === ex.dfdNumero &&
+                normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes(normWs(ex.matchSub)) &&
+                Math.abs(Number(it.quantidade ?? 0) - ex.qtd) < 0.01 &&
+                Math.abs(Number(it.valorUnit ?? 0) - ex.vUnit) < 0.05 &&
+                it.enquadramento === ex.enq,
+            );
+            if (!alvo) {
+              errors.push(`Exclusão L${ex.linha} (${ex.matchSub}) não encontrada no DFD #${ex.dfdNumero}.`);
+            } else {
+              usedExclIds.add(alvo.id);
+              exclAlvos.push({ linha: ex.linha, dfdNumero: ex.dfdNumero, enq: ex.enq, item: alvo });
+            }
+          }
+          await runBatched(exclAlvos, 11, async ({ linha, dfdNumero, enq, item }) => {
+            await tx.itemDfd.update({
+              where: { id: item.id },
+              data: {
+                excluidoTecnicamente: true,
+                exclusaoTecnicaJustificativa: `Exclusão por duplicidade solicitada pela própria FANAT na Diligência SEI ${PROCESSO_SEI_FANAT} (linha ${linha} da planilha).`,
+                exclusaoTecnicaEm: agora,
+              },
+            });
+            if (item.consolidacaoTecnicaId) consolidacoesTocar.add(item.consolidacaoTecnicaId);
+            log.push(`Exclusão auditada L${linha} (DFD #${dfdNumero}, ${enq}): -R$ ${Number(item.valorTotal).toFixed(2)}`);
           });
+
+          // G) Movimentação L14 (Formol 10% 1L): Material de Expediente -> Laboratório - Consumo
+          const l14Item = fanatItensFlat.find(
+            (it) => it.dfdNumero === 11 && normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes("formaldeído 10%"),
+          );
           if (!l14Item) {
             errors.push("L14 (Formaldeído 10% 1 litro) não encontrado no DFD #11.");
           } else {
             const novoNomeL14 =
               "Formaldeído (Formol) solução aquosa a 10%, tamponado ou neutro, para conservação biológica, frasco de 1 litro";
-            // Update exclusive catalog item cmwrzmec001lsnq3kvss2svn3 to Laboratório - Consumo
-            const catL14 = await tx.itemCatalogo.findUnique({ where: { id: "cmwrzmec001lsnq3kvss2svn3" } });
+            const catL14 = catItemById.get("cmwrzmec001lsnq3kvss2svn3");
             if (catL14) {
               await tx.itemCatalogo.update({
                 where: { id: catL14.id },
@@ -743,181 +657,160 @@ export async function POST(request: Request) {
               limparNomeLivre: true,
               novoTipoBem: "CONSUMO",
             });
-            // Ensure codigoPncpReferencia matches Lab. Consumo
             const consLabCons = consByCatId.get(catLabConsumo.id);
             const pncpLabCons = pncpByCatId.get(catLabConsumo.id) ?? consLabCons?.codigoPca ?? consLabCons?.codigosPncp?.[0] ?? null;
             if (pncpLabCons) {
-              await tx.itemDfd.update({
-                where: { id: l14Item.id },
-                data: { codigoPncpReferencia: pncpLabCons },
-              });
+              await tx.itemDfd.update({ where: { id: l14Item.id }, data: { codigoPncpReferencia: pncpLabCons } });
             }
             if (mov.consolidacaoOrigemId) consolidacoesTocar.add(mov.consolidacaoOrigemId);
             if (mov.consolidacaoDestinoId) consolidacoesTocar.add(mov.consolidacaoDestinoId);
-            log.push(`Movido L14 (Formol 10% 1L, R$ 2.000,00): Material de Expediente -> Laboratório - Consumo`);
+            log.push("Movido L14 (Formol 10% 1L, R$ 2.000,00): Material de Expediente -> Laboratório - Consumo");
           }
         }
 
         // ===================================================================
-        // BLOCO H: ATUALIZAÇÃO C4 (71 exclusivos + 7 livres + 2 Luvas nitrílicas)
+        // PHASE C4: BLOCO H (80 atualizações de texto detalhado sem marca)
         // ===================================================================
-        // H1) Luvas nitrílicas L39 / L40 (desvincular somente FANAT do catálogo compartilhado de luva látex!)
-        for (const lv of c4Payload.c4Luvas) {
-          const dfdAlvo = dfdByNum.get(lv.dfdNumero);
-          if (!dfdAlvo) continue;
-          await tx.itemCatalogo.upsert({
-            where: { categoriaId_item: { categoriaId: catLimpeza.id, item: lv.novoNome } },
-            create: {
-              categoriaId: catLimpeza.id,
-              item: lv.novoNome,
-              descricaoTecnica: lv.descTecnica,
-              valor: lv.vUnit,
-              tipoBem: "CONSUMO",
-              ativo: true,
-            },
-            update: { descricaoTecnica: lv.descTecnica, valor: lv.vUnit, tipoBem: "CONSUMO", ativo: true },
-          });
+        if (phase === "c4" || phase === "all") {
+          // ONE bulk query for ALL non-FANAT active ItemDfd names across touched categories!
+          const touchedNames = [
+            ...c4Payload.c4Exclusivos.map((x) => catItemById.get(x.catId)?.item).filter((x): x is string => Boolean(x)),
+            ...c4Payload.c4Livres.map((x) => x.sysName),
+          ];
+          const nonFanatUses = touchedNames.length
+            ? await tx.itemDfd.findMany({
+                where: {
+                  excluidoTecnicamente: false,
+                  dfd: { unidadeId: { not: fanat.id } },
+                  OR: [{ itemCatalogoNome: { in: touchedNames } }, { itemNomeLivre: { in: touchedNames } }],
+                },
+                select: { categoriaId: true, itemCatalogoNome: true, itemNomeLivre: true },
+              })
+            : [];
+          const sharedKeys = new Set<string>();
+          for (const u of nonFanatUses) {
+            if (u.itemCatalogoNome) sharedKeys.add(`${u.categoriaId}|||${u.itemCatalogoNome}`);
+            if (u.itemNomeLivre) sharedKeys.add(`${u.categoriaId}|||${u.itemNomeLivre}`);
+          }
 
-          const itensDfd = await tx.itemDfd.findMany({
-            where: { dfdId: dfdAlvo.id, excluidoTecnicamente: false, categoriaId: catLimpeza.id },
-          });
-          const alvo = itensDfd.find(
-            (it) =>
-              normWs(it.itemCatalogoNome ?? it.itemNomeLivre) === normWs(lv.sysName) &&
-              Math.abs(Number(it.quantidade ?? 0) - lv.qtd) < 0.01 &&
-              Math.abs(Number(it.valorUnit ?? 0) - lv.vUnit) < 0.05,
-          );
-          if (!alvo) {
-            warnings.push(`C4 Luva L${lv.linha} não encontrada no DFD #${lv.dfdNumero}.`);
-            continue;
-          }
-          await tx.itemDfd.update({
-            where: { id: alvo.id },
-            data: {
-              itemCatalogoNome: lv.novoNome,
-              itemNomeLivre: null,
-              itemSubstituidoNome: alvo.itemSubstituidoNome ?? alvo.itemCatalogoNome ?? alvo.itemNomeLivre,
-              substituicaoJustificativa: `Desvinculação de Luva látex compartilhada para item próprio de Luva nitrílica da FANAT - Química (preservando demais unidades). ${JUSTIFICATIVA_BASE}`,
-              substituicaoEm: agora,
-            },
-          });
-          if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
-          log.push(`C4 Luva nitrílica L${lv.linha} (DFD #${lv.dfdNumero}): desvinculada sem tocar nas outras unidades`);
-        }
-
-        // H2) 71 Exclusivos FANAT (atualizar catálogo exclusivo + ItemDfd da FANAT, preservando Qtd/Valor)
-        let c4ExclOk = 0;
-        for (const ex of c4Payload.c4Exclusivos) {
-          if (normWs(ex.sysName) === normWs(ex.novoNome)) continue;
-          const ic = await tx.itemCatalogo.findUnique({ where: { id: ex.catId } });
-          if (!ic) {
-            warnings.push(`C4 L${ex.linha}: catId ${ex.catId} não encontrado.`);
-            continue;
-          }
-          // Safety double-check: confirm catalog item is NOT used by non-FANAT DFDs!
-          const usosOutrasUnidades = await tx.itemDfd.count({
-            where: {
-              categoriaId: ic.categoriaId,
-              excluidoTecnicamente: false,
-              dfd: { unidadeId: { not: fanat.id } },
-              OR: [{ itemCatalogoNome: ic.item }, { itemNomeLivre: ic.item }],
-            },
-          });
-          if (usosOutrasUnidades > 0) {
-            warnings.push(`C4 L${ex.linha}: catálogo "${ic.item.slice(0, 40)}" tem ${usosOutrasUnidades} uso(s) fora da FANAT — preservado!`);
-            continue;
-          }
-          // Check collision with existing catalog name in same category
-          const col = await tx.itemCatalogo.findFirst({
-            where: { categoriaId: ic.categoriaId, item: ex.novoNome, id: { not: ic.id } },
-          });
-          const oldItemName = ic.item;
-          if (!col) {
-            await tx.itemCatalogo.update({
-              where: { id: ic.id },
-              data: { item: ex.novoNome },
+          // H1) Luvas nitrílicas L39 / L40
+          for (const lv of c4Payload.c4Luvas) {
+            await tx.itemCatalogo.upsert({
+              where: { categoriaId_item: { categoriaId: catLimpeza.id, item: lv.novoNome } },
+              create: {
+                categoriaId: catLimpeza.id,
+                item: lv.novoNome,
+                descricaoTecnica: lv.descTecnica,
+                valor: lv.vUnit,
+                tipoBem: "CONSUMO",
+                ativo: true,
+              },
+              update: { descricaoTecnica: lv.descTecnica, valor: lv.vUnit, tipoBem: "CONSUMO", ativo: true },
             });
-          }
-          const itensFanatAlvo = await tx.itemDfd.findMany({
-            where: {
-              categoriaId: ic.categoriaId,
-              dfd: { unidadeId: fanat.id, ano: 2027 },
-              excluidoTecnicamente: false,
-              OR: [{ itemCatalogoNome: oldItemName }, { itemNomeLivre: oldItemName }],
-            },
-          });
-          for (const it of itensFanatAlvo) {
+            const alvo = fanatItensFlat.find(
+              (it) =>
+                it.dfdNumero === lv.dfdNumero &&
+                it.categoriaId === catLimpeza.id &&
+                normWs(it.itemCatalogoNome ?? it.itemNomeLivre) === normWs(lv.sysName) &&
+                Math.abs(Number(it.quantidade ?? 0) - lv.qtd) < 0.01 &&
+                Math.abs(Number(it.valorUnit ?? 0) - lv.vUnit) < 0.05,
+            );
+            if (!alvo) {
+              warnings.push(`C4 Luva L${lv.linha} não encontrada no DFD #${lv.dfdNumero}.`);
+              continue;
+            }
             await tx.itemDfd.update({
-              where: { id: it.id },
+              where: { id: alvo.id },
               data: {
-                itemCatalogoNome: ex.novoNome,
+                itemCatalogoNome: lv.novoNome,
                 itemNomeLivre: null,
-                itemSubstituidoNome: it.itemSubstituidoNome ?? oldItemName,
+                itemSubstituidoNome: alvo.itemSubstituidoNome ?? alvo.itemCatalogoNome ?? alvo.itemNomeLivre,
+                substituicaoJustificativa: `Desvinculação de Luva látex compartilhada para Luva nitrílica própria da FANAT (preservando demais unidades). ${JUSTIFICATIVA_BASE}`,
+                substituicaoEm: agora,
+              },
+            });
+            if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
+            log.push(`C4 Luva nitrílica L${lv.linha} (DFD #${lv.dfdNumero}): desvinculada sem tocar nas outras unidades`);
+          }
+
+          // H2) 71 Exclusivos FANAT (batched 12 at a time!)
+          let c4ExclOk = 0;
+          await runBatched(c4Payload.c4Exclusivos, 12, async (ex) => {
+            if (normWs(ex.sysName) === normWs(ex.novoNome)) return;
+            const ic = catItemById.get(ex.catId);
+            if (!ic) {
+              warnings.push(`C4 L${ex.linha}: catId ${ex.catId} não encontrado.`);
+              return;
+            }
+            if (sharedKeys.has(`${ic.categoriaId}|||${ic.item}`)) {
+              warnings.push(`C4 L${ex.linha}: catálogo "${ic.item.slice(0, 40)}" compartilhado fora da FANAT — preservado!`);
+              return;
+            }
+            const oldItemName = ic.item;
+            const col = catItemByCatAndName.get(`${ic.categoriaId}|||${ex.novoNome}`);
+            if (!col || col.id === ic.id) {
+              await tx.itemCatalogo.update({ where: { id: ic.id }, data: { item: ex.novoNome } });
+            }
+            const itensFanatAlvo = fanatItensFlat.filter(
+              (it) =>
+                it.categoriaId === ic.categoriaId &&
+                (it.itemCatalogoNome === oldItemName || it.itemNomeLivre === oldItemName),
+            );
+            await Promise.all(
+              itensFanatAlvo.map((it) => {
+                if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
+                return tx.itemDfd.update({
+                  where: { id: it.id },
+                  data: {
+                    itemCatalogoNome: ex.novoNome,
+                    itemNomeLivre: null,
+                    itemSubstituidoNome: it.itemSubstituidoNome ?? oldItemName,
+                    substituicaoJustificativa: `Atualização de especificação detalhada/sem marca da Diligência FANAT (Qtd e Valor inalterados). ${JUSTIFICATIVA_BASE}`,
+                    substituicaoEm: agora,
+                  },
+                });
+              }),
+            );
+            c4ExclOk++;
+          });
+          log.push(`C4 Exclusivos FANAT atualizados: ${c4ExclOk} itens (Qtd/Valor preservados)`);
+
+          // H3) 7 Livres / espaços duplos
+          let c4LivOk = 0;
+          await runBatched(c4Payload.c4Livres, 7, async (lv) => {
+            const alvo = fanatItensFlat.find(
+              (it) =>
+                it.dfdNumero === lv.dfdNumero &&
+                normWs(it.itemCatalogoNome ?? it.itemNomeLivre) === normWs(lv.sysName) &&
+                Math.abs(Number(it.quantidade ?? 0) - lv.qtd) < 0.01 &&
+                Math.abs(Number(it.valorUnit ?? 0) - lv.vUnit) < 0.05,
+            );
+            if (!alvo) {
+              warnings.push(`C4 Livre L${lv.linha} não encontrado no DFD #${lv.dfdNumero}.`);
+              return;
+            }
+            const origName = alvo.itemCatalogoNome ?? alvo.itemNomeLivre ?? lv.sysName;
+            const ic = catItemByCatAndName.get(`${alvo.categoriaId}|||${origName}`);
+            if (ic && !sharedKeys.has(`${ic.categoriaId}|||${ic.item}`) && !catItemByCatAndName.has(`${ic.categoriaId}|||${lv.novoNome}`)) {
+              await tx.itemCatalogo.update({ where: { id: ic.id }, data: { item: lv.novoNome } });
+            }
+            await tx.itemDfd.update({
+              where: { id: alvo.id },
+              data: {
+                ...(alvo.itemCatalogoNome ? { itemCatalogoNome: lv.novoNome } : { itemNomeLivre: lv.novoNome }),
+                itemSubstituidoNome: alvo.itemSubstituidoNome ?? origName,
                 substituicaoJustificativa: `Atualização de especificação detalhada/sem marca da Diligência FANAT (Qtd e Valor inalterados). ${JUSTIFICATIVA_BASE}`,
                 substituicaoEm: agora,
               },
             });
-            if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
-          }
-          c4ExclOk++;
+            if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
+            c4LivOk++;
+          });
+          log.push(`C4 Livres/espaços atualizados: ${c4LivOk} itens (Qtd/Valor preservados)`);
         }
-        log.push(`C4 Exclusivos FANAT atualizados: ${c4ExclOk} itens (Qtd/Valor preservados)`);
-
-        // H3) 7 Livres / espaços duplos (atualizar ItemDfd da FANAT + catálogo exclusivo se existir)
-        let c4LivOk = 0;
-        for (const lv of c4Payload.c4Livres) {
-          const dfdAlvo = dfdByNum.get(lv.dfdNumero);
-          if (!dfdAlvo) continue;
-          const itensDfd = await tx.itemDfd.findMany({
-            where: { dfdId: dfdAlvo.id, excluidoTecnicamente: false },
-          });
-          const alvo = itensDfd.find(
-            (it) =>
-              normWs(it.itemCatalogoNome ?? it.itemNomeLivre) === normWs(lv.sysName) &&
-              Math.abs(Number(it.quantidade ?? 0) - lv.qtd) < 0.01 &&
-              Math.abs(Number(it.valorUnit ?? 0) - lv.vUnit) < 0.05,
-          );
-          if (!alvo) {
-            warnings.push(`C4 Livre L${lv.linha} não encontrado no DFD #${lv.dfdNumero}.`);
-            continue;
-          }
-          const origName = alvo.itemCatalogoNome ?? alvo.itemNomeLivre ?? lv.sysName;
-          // Also update matching exclusive catalog entry if any
-          const ic = await tx.itemCatalogo.findFirst({
-            where: { categoriaId: alvo.categoriaId, item: origName },
-          });
-          if (ic) {
-            const outros = await tx.itemDfd.count({
-              where: {
-                categoriaId: ic.categoriaId,
-                excluidoTecnicamente: false,
-                dfd: { unidadeId: { not: fanat.id } },
-                OR: [{ itemCatalogoNome: ic.item }, { itemNomeLivre: ic.item }],
-              },
-            });
-            const col = await tx.itemCatalogo.findFirst({
-              where: { categoriaId: ic.categoriaId, item: lv.novoNome, id: { not: ic.id } },
-            });
-            if (outros === 0 && !col) {
-              await tx.itemCatalogo.update({ where: { id: ic.id }, data: { item: lv.novoNome } });
-            }
-          }
-          await tx.itemDfd.update({
-            where: { id: alvo.id },
-            data: {
-              ...(alvo.itemCatalogoNome ? { itemCatalogoNome: lv.novoNome } : { itemNomeLivre: lv.novoNome }),
-              itemSubstituidoNome: alvo.itemSubstituidoNome ?? origName,
-              substituicaoJustificativa: `Atualização de especificação detalhada/sem marca da Diligência FANAT (Qtd e Valor inalterados). ${JUSTIFICATIVA_BASE}`,
-              substituicaoEm: agora,
-            },
-          });
-          if (alvo.consolidacaoTecnicaId) consolidacoesTocar.add(alvo.consolidacaoTecnicaId);
-          c4LivOk++;
-        }
-        log.push(`C4 Livres/espaços atualizados: ${c4LivOk} itens (Qtd/Valor preservados)`);
 
         // ===================================================================
-        // BLOCO I: RECOMPILAÇÃO COMPLETA DE ItemEtp EM TODAS AS CONSOLIDAÇÕES TOCADAS
+        // BLOCO I: RECOMPILAÇÃO DE ItemEtp EM TODAS AS CONSOLIDAÇÕES TOCADAS
         // ===================================================================
         for (const cid of consolidacoesTocar) {
           await recompilarItensEtpPreservandoEspecificacoesTx(tx, cid);
@@ -927,6 +820,7 @@ export async function POST(request: Request) {
         const after = await computeFanatTotals(tx, fanat.id);
         const resultado = {
           dryRun,
+          phase,
           errors,
           warnings,
           before,
@@ -949,10 +843,9 @@ export async function POST(request: Request) {
         }
         return resultado;
       },
-      { maxWait: 20000, timeout: 60000 },
+      { maxWait: 20000, timeout: 55000 },
     );
 
-    // Revalidate all affected pages
     revalidatePath("/admin/catalogo");
     revalidatePath("/admin/pca");
     revalidatePath("/admin/demandas");
