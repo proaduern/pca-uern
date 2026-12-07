@@ -157,7 +157,7 @@ const NOVOS_16_QUIMICA = [
 
 const AJUSTES_QTD = [
   { linha: 30, dfdNumero: 11, matchSub: "envelope de papel folha a4", qtdAntes: 70, qtdDepois: 100, vUnit: 0.8 },
-  { linha: 104, dfdNumero: 6, matchSub: "spray silicone neutro 300ml", qtdAntes: 3, qtdDepois: 10, vUnit: 30.0 },
+  { linha: 104, dfdNumero: 6, matchSub: "silicone spray", qtdAntes: 3, qtdDepois: 10, vUnit: 30.0 },
   { linha: 105, dfdNumero: 6, matchSub: "termômetro químico -10 a 110", qtdAntes: 6, qtdDepois: 12, vUnit: 70.0 },
   { linha: 252, dfdNumero: 6, matchSub: "balão volumetrico com tampa de polipropileno cap. 500ml", qtdAntes: 50, qtdDepois: 60, vUnit: 52.0 },
   { linha: 255, dfdNumero: 6, matchSub: "4mm x 10mm", qtdAntes: 40, qtdDepois: 60, vUnit: 9.5 },
@@ -177,7 +177,7 @@ const EXCLUSOES_11_FANAT = [
   { linha: 128, dfdNumero: 6, matchSub: "lamínula de vidro para microscopia (22 x 22mm)", qtd: 26, vUnit: 9.0, enq: "GERAL" as const },
   { linha: 137, dfdNumero: 6, matchSub: "parafilm", qtd: 10, vUnit: 450.0, enq: "GERAL" as const },
   { linha: 141, dfdNumero: 6, matchSub: "peróxido de hidrogênio", qtd: 2, vUnit: 8.0, enq: "GERAL" as const },
-  { linha: 403, dfdNumero: 6, matchSub: "peróxido de hidrogênio", qtd: 50, vUnit: 8.0, enq: "OP" as const },
+  { linha: 403, dfdNumero: 6, matchSub: "peróxido de hidrogênio 10 volumes", qtd: 50, vUnit: 8.0, enq: null as "OP" | "GERAL" | null },
   { linha: 404, dfdNumero: 6, matchSub: "formaldeído (formol)", qtd: 1, vUnit: 182.0, enq: "OP" as const },
   { linha: 489, dfdNumero: 9, matchSub: "fita zebrada", qtd: 1, vUnit: 14.0, enq: "GERAL" as const },
 ];
@@ -610,13 +610,13 @@ export async function POST(request: Request) {
                 normWs(it.itemCatalogoNome ?? it.itemNomeLivre).includes(normWs(ex.matchSub)) &&
                 Math.abs(Number(it.quantidade ?? 0) - ex.qtd) < 0.01 &&
                 Math.abs(Number(it.valorUnit ?? 0) - ex.vUnit) < 0.05 &&
-                it.enquadramento === ex.enq,
+                (!ex.enq || it.enquadramento === ex.enq),
             );
             if (!alvo) {
               errors.push(`Exclusão L${ex.linha} (${ex.matchSub}) não encontrada no DFD #${ex.dfdNumero}.`);
             } else {
               usedExclIds.add(alvo.id);
-              exclAlvos.push({ linha: ex.linha, dfdNumero: ex.dfdNumero, enq: ex.enq, item: alvo });
+              exclAlvos.push({ linha: ex.linha, dfdNumero: ex.dfdNumero, enq: alvo.enquadramento, item: alvo });
             }
           }
           await runBatched(exclAlvos, 11, async ({ linha, dfdNumero, enq, item }) => {
