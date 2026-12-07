@@ -90,7 +90,8 @@ export default async function DfdDetalhePage({
     }
   }
 
-  const total = dfd.itens.reduce((s, it) => s + Number(it.valorTotal), 0);
+  const itensAtivos = dfd.itens.filter((it) => !it.excluidoTecnicamente);
+  const total = itensAtivos.reduce((s, it) => s + Number(it.valorTotal), 0);
 
   const fasePadraoNaoAprovado = {
     label:
@@ -107,14 +108,37 @@ export default async function DfdDetalhePage({
     executado: false,
   };
 
-  const fasesPorItem =
-    dfd.status === "APROVADO"
-      ? Object.fromEntries(
-          await Promise.all(
-            dfd.itens.map(async (it) => [it.id, await resolverFaseItemDfd(it.id)] as const),
-          ),
-        )
-      : Object.fromEntries(dfd.itens.map((it) => [it.id, fasePadraoNaoAprovado] as const));
+  const faseExcluidoTecnicamente = {
+    label: "Excluído tecnicamente (registro preservado para auditoria)",
+    badge: "danger" as const,
+    executado: false,
+  };
+
+  const fasesEntries: (readonly [string, typeof fasePadraoNaoAprovado])[] = [];
+  if (dfd.status === "APROVADO") {
+    const ativosParaResolver = dfd.itens.filter((it) => !it.excluidoTecnicamente);
+    for (const it of dfd.itens) {
+      if (it.excluidoTecnicamente) {
+        fasesEntries.push([it.id, faseExcluidoTecnicamente] as const);
+      }
+    }
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < ativosParaResolver.length; i += BATCH_SIZE) {
+      const lote = ativosParaResolver.slice(i, i + BATCH_SIZE);
+      const resLote = await Promise.all(
+        lote.map(async (it) => [it.id, await resolverFaseItemDfd(it.id)] as const),
+      );
+      fasesEntries.push(...resLote);
+    }
+  } else {
+    for (const it of dfd.itens) {
+      fasesEntries.push([
+        it.id,
+        it.excluidoTecnicamente ? faseExcluidoTecnicamente : fasePadraoNaoAprovado,
+      ] as const);
+    }
+  }
+  const fasesPorItem = Object.fromEntries(fasesEntries);
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -240,6 +264,16 @@ export default async function DfdDetalhePage({
                   <p className="text-xs text-slate-500">
                     Agência: {it.recursoExtraAgencia} · Conta: {it.recursoExtraConta}
                   </p>
+                )}
+                {it.excluidoTecnicamente && (
+                  <div className="mt-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-900 space-y-0.5">
+                    <div className="font-semibold">
+                      ⛔ Item excluído tecnicamente (não contabilizado no DFD, PCA, PNCP ou Cotas)
+                    </div>
+                    {it.exclusaoTecnicaJustificativa && (
+                      <p className="text-red-800">{it.exclusaoTecnicaJustificativa}</p>
+                    )}
+                  </div>
                 )}
                 {it.itemSubstituidoNome && (
                   <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-700 space-y-0.5">
