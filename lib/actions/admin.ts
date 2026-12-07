@@ -14,7 +14,10 @@ import {
 import { brl } from "@/lib/formato";
 import { compilarLinhasPcaAno } from "@/lib/pca-consolidado";
 import { normalizarListaCodigosPncp } from "@/lib/agrupar-itens-consolidacao";
-import { sincronizarMovimentacaoCategoriaItemTx } from "@/lib/recategorizacao-admin";
+import {
+  recompilarItensEtpPreservandoEspecificacoesTx,
+  sincronizarMovimentacaoCategoriaItemTx,
+} from "@/lib/recategorizacao-admin";
 import {
   ANO_MINIMO_GERACAO_RECORRENTES,
   gerarRascunhosRecorrentesParaPca,
@@ -938,6 +941,7 @@ export async function toggleConcluidoAction(ano: number, concluido: boolean) {
     // 2. Verifica todas as linhas compiladas do PCA neste ano (exceto Fluxo Contínuo / Fora do PCA)
     const itensDoAno = await prisma.itemDfd.findMany({
       where: {
+        excluidoTecnicamente: false,
         dfd: { ano, status: "APROVADO" },
         categoria: { fluxoContinuo: false, ignoraPCA: false },
       },
@@ -1528,6 +1532,16 @@ async function executarMesclagemItensCatalogoInterno(
         }
 
         await tx.itemCatalogo.delete({ where: { id: origem.id } });
+
+        // Recompila ItemEtp das consolidações afetadas para refletir o item unificado/valor atualizado
+        const consIdsAfetadas = new Set<string>(
+          itensDfdAfetados
+            .map((i) => i.consolidacaoTecnicaId)
+            .filter((cid): cid is string => Boolean(cid)),
+        );
+        for (const cid of consIdsAfetadas) {
+          await recompilarItensEtpPreservandoEspecificacoesTx(tx, cid);
+        }
       },
       { maxWait: 15000, timeout: 30000 },
     );
@@ -1605,16 +1619,19 @@ export async function atualizarItemCatalogoAction(
   const mudouNome = atual.item !== item;
   const mudouTipo = atual.tipoBem !== tipoBem;
   const mudouCategoria = atual.categoriaId !== categoriaId;
+  const atualizarValoresDfd = formData.get("atualizarValoresDfd") === "on";
+  const mudouValor = Math.abs(Number(atual.valor) - valor) > 0.001;
 
-  const dfdItens =
-    mudouNome || mudouTipo || mudouCategoria
-      ? await prisma.itemDfd.findMany({
-          where: {
-            categoriaId: atual.categoriaId,
-            OR: [{ itemCatalogoNome: atual.item }, { itemNomeLivre: atual.item }],
-          },
-        })
-      : [];
+  const precisaPropagarDfd = mudouNome || mudouTipo || mudouCategoria || atualizarValoresDfd;
+
+  const dfdItens = precisaPropagarDfd
+    ? await prisma.itemDfd.findMany({
+        where: {
+          categoriaId: atual.categoriaId,
+          OR: [{ itemCatalogoNome: atual.item }, { itemNomeLivre: atual.item }],
+        },
+      })
+    : [];
 
   const agora = new Date();
   const gruposDfd = new Map<
@@ -1627,19 +1644,30 @@ export async function atualizarItemCatalogoAction(
 
   for (const idfd of dfdItens) {
     const limparNomeLivre = idfd.itemNomeLivre === atual.item;
-    const nomeOriginal = mudouNome
+    const alterouValorEsteItem =
+      atualizarValoresDfd &&
+      (idfd.valorUnit == null || Math.abs(Number(idfd.valorUnit) - valor) > 0.001);
+    const precisaAuditoria = mudouNome || alterouValorEsteItem;
+
+    const nomeOriginal = precisaAuditoria
       ? idfd.itemSubstituidoNome ?? idfd.itemCatalogoNome ?? idfd.itemNomeLivre ?? atual.item
       : undefined;
-    const valorUnitOriginal = mudouNome
+    const valorUnitOriginal = precisaAuditoria
       ? idfd.itemSubstituidoValorUnit ?? idfd.valorUnit
       : undefined;
-    const tipoBemOriginal = mudouNome
+    const tipoBemOriginal = precisaAuditoria
       ? idfd.itemSubstituidoTipoBem ?? idfd.tipoBem
       : undefined;
-    const justificativaFinal = mudouNome
+    const justificativaFinal = precisaAuditoria
       ? idfd.substituicaoJustificativa ??
-        `Padronização de nomenclatura/classificação no catálogo pela PROAD: "${atual.item}" → "${item}".`
+        `Padronização no catálogo pela PROAD: "${atual.item}" → "${item}"${alterouValorEsteItem ? ` (valor unitário padronizado para ${brl(valor)})` : ""}.`
       : undefined;
+
+    const novoValorUnit = alterouValorEsteItem ? valor : undefined;
+    const novoValorTotal =
+      alterouValorEsteItem && idfd.quantidade != null
+        ? Math.round(valor * Number(idfd.quantidade) * 100) / 100
+        : undefined;
 
     const chave = [
       limparNomeLivre ? "1" : "0",
@@ -1647,6 +1675,8 @@ export async function atualizarItemCatalogoAction(
       valorUnitOriginal != null ? String(valorUnitOriginal) : "",
       tipoBemOriginal ?? "",
       justificativaFinal ?? "",
+      novoValorUnit != null ? String(novoValorUnit) : "",
+      novoValorTotal != null ? String(novoValorTotal) : "",
     ].join("|");
 
     const existente = gruposDfd.get(chave);
@@ -1660,7 +1690,9 @@ export async function atualizarItemCatalogoAction(
           itemCatalogoNome: item,
           ...(limparNomeLivre ? { itemNomeLivre: null } : {}),
           tipoBem,
-          ...(mudouNome
+          ...(novoValorUnit !== undefined ? { valorUnit: novoValorUnit } : {}),
+          ...(novoValorTotal !== undefined ? { valorTotal: novoValorTotal } : {}),
+          ...(precisaAuditoria
             ? {
                 itemSubstituidoNome: nomeOriginal,
                 itemSubstituidoValorUnit: valorUnitOriginal,
@@ -1711,6 +1743,18 @@ export async function atualizarItemCatalogoAction(
             }
           }
         }
+
+        // Recompila ItemEtp das consolidações afetadas para manter ETP e PCA 100% sincronizados
+        if (precisaPropagarDfd || (mudouValor && atualizarValoresDfd)) {
+          const consIdsAfetadas = new Set<string>(
+            dfdItens
+              .map((i) => i.consolidacaoTecnicaId)
+              .filter((cid): cid is string => Boolean(cid)),
+          );
+          for (const cid of consIdsAfetadas) {
+            await recompilarItensEtpPreservandoEspecificacoesTx(tx, cid);
+          }
+        }
       },
       { maxWait: 15000, timeout: 30000 },
     );
@@ -1722,7 +1766,7 @@ export async function atualizarItemCatalogoAction(
   }
 
   revalidatePath("/admin/catalogo");
-  if (mudouNome || mudouTipo || mudouCategoria) {
+  if (precisaPropagarDfd) {
     revalidatePath("/admin/pca");
     revalidatePath("/admin/consolidacao");
     for (const dfdId of new Set(dfdItens.map((i) => i.dfdId))) {

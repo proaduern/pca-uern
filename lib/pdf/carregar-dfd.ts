@@ -21,7 +21,7 @@ export async function carregarDfdParaPdf(dfdId: string): Promise<ResultadoCarreg
     where: { id: dfdId },
     include: {
       unidade: true,
-      itens: { include: { categoria: true }, orderBy: { createdAt: "asc" } },
+      itens: { where: { excluidoTecnicamente: false }, include: { categoria: true }, orderBy: { createdAt: "asc" } },
     },
   });
   if (!dfd) return { erro: "DFD não encontrado.", status: 404 };

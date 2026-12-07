@@ -32,6 +32,7 @@ export default async function PcaPage() {
     prisma.consolidacaoTecnica.findMany({ include: { categoria: true } }),
     prisma.itemDfd.findMany({
       where: {
+        excluidoTecnicamente: false,
         dfd: { status: { in: ["APROVADO", "AGUARDANDO_APROVACAO"] } },
         categoria: { ativa: true, ignoraPCA: false, fluxoContinuo: false },
       },
@@ -61,6 +62,7 @@ export default async function PcaPage() {
     }),
     prisma.itemDfd.findMany({
       where: {
+        excluidoTecnicamente: false,
         enquadramento: "OP",
         dfd: { status: { in: ["APROVADO", "AGUARDANDO_APROVACAO"] } },
       },

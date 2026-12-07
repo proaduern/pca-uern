@@ -81,6 +81,16 @@ export default function EditarItemCatalogoForm({
           required
           className="w-full rounded-xl border border-slate-300 px-2 py-1 text-xs"
         />
+        <label className="mt-1.5 flex items-start gap-1.5 text-[11px] text-slate-700">
+          <input
+            type="checkbox"
+            name="atualizarValoresDfd"
+            className="mt-0.5 rounded border-slate-300"
+          />
+          <span>
+            Replicar este valor unitário nos DFDs já lançados (com trilha de auditoria e recálculo automático do ETP/PCA)
+          </span>
+        </label>
       </div>
       <div>
         <label className="mb-1 block text-xs font-medium text-slate-700">Tipo de bem</label>

@@ -18,7 +18,7 @@ export default async function DemandasPage() {
       include: {
         unidade: true,
         prioridade: true,
-        itens: { select: { id: true, valorTotal: true } },
+        itens: { where: { excluidoTecnicamente: false }, select: { id: true, valorTotal: true } },
       },
       orderBy: { createdAt: "desc" },
     }),

@@ -21,6 +21,7 @@ export async function carregarPcaConsolidado(ano: number): Promise<ResultadoCarr
   // Busca todos os itens de DFDs do ano (priorizando APROVADO; se ainda estiver em prévia sem aprovados, inclui AGUARDANDO_APROVACAO)
   const itensAprovados = await prisma.itemDfd.findMany({
     where: {
+      excluidoTecnicamente: false,
       dfd: { ano, status: "APROVADO" },
       categoria: { fluxoContinuo: false, ignoraPCA: false },
     },
@@ -36,6 +37,7 @@ export async function carregarPcaConsolidado(ano: number): Promise<ResultadoCarr
       ? itensAprovados
       : await prisma.itemDfd.findMany({
           where: {
+            excluidoTecnicamente: false,
             dfd: { ano, status: { in: ["APROVADO", "AGUARDANDO_APROVACAO"] } },
             categoria: { fluxoContinuo: false, ignoraPCA: false },
           },

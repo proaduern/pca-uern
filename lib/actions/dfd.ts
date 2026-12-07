@@ -50,6 +50,7 @@ async function gastosComprometidosDaUnidade(
 ) {
   const itens = await prisma.itemDfd.findMany({
     where: {
+      excluidoTecnicamente: false,
       dfd: {
         unidadeId,
         status: { in: STATUS_COMPROMETEM_ORCAMENTO },
@@ -70,6 +71,7 @@ async function gastosComprometidosDaUnidade(
 async function gastosComprometidosDoPca(ano: number, dfdIdExcluido?: string) {
   const itens = await prisma.itemDfd.findMany({
     where: {
+      excluidoTecnicamente: false,
       dfd: {
         ano,
         status: { in: STATUS_COMPROMETEM_ORCAMENTO },
@@ -95,6 +97,7 @@ async function gastoComprometidoDaCategoria(
 ) {
   const itens = await prisma.itemDfd.findMany({
     where: {
+      excluidoTecnicamente: false,
       categoriaId,
       dfd: {
         ano,
