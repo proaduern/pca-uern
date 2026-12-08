@@ -130,6 +130,23 @@ export async function POST(request: Request) {
           },
         });
 
+        // Pre-load potential name collisions in 1 bulk query (instead of 28 sequential queries)
+        const allFinalNames = [
+          ...ops.frenteA.map((g) => g.nomeFinal),
+          ...ops.frenteB.map((g) => g.nomeFinal),
+          ...ops.frenteC.map((mv) => mv.nomeFinal).filter((n): n is string => Boolean(n)),
+        ];
+        const allDestCatIds = ops.frenteC
+          .map((mv) => catByNome.get(mv.destinoCat)?.id)
+          .filter((id): id is string => Boolean(id));
+        const existingByCatAndName = await tx.itemCatalogo.findMany({
+          where: {
+            categoriaId: { in: [...new Set([...touchedCatIds, ...allDestCatIds])] },
+            item: { in: [...new Set(allFinalNames)] },
+          },
+          select: { id: true, categoriaId: true, item: true },
+        });
+
         async function executarMesclagemGrupo(g: MergeOp, frenteLabel: string) {
           const prim = catItemById.get(g.primaryId);
           if (!prim) {
@@ -144,41 +161,56 @@ export async function POST(request: Request) {
             return;
           }
 
+          const secIds = secRows.map((s) => s.id);
+          const groupIds = new Set([prim.id, ...secIds]);
           const oldNames = new Set([prim.item, ...secRows.map((s) => s.item)]);
           const novoValorRef = g.valor ?? g.valorRefCatalogo ?? Number(prim.valor);
 
-          // Check collision if nomeFinal already exists on a DIFFERENT catalog item in same category
-          const colisao = await tx.itemCatalogo.findFirst({
-            where: {
-              categoriaId: prim.categoriaId,
-              item: g.nomeFinal,
-              id: { notIn: [prim.id, ...secRows.map((s) => s.id)] },
-            },
-          });
+          // Check collision against ANY catalog row OUTSIDE this merge group
+          const colisao = existingByCatAndName.find(
+            (x) => x.categoriaId === prim.categoriaId && x.item === g.nomeFinal && !groupIds.has(x.id),
+          );
           if (colisao) {
             errors.push(`${frenteLabel} "${g.nomeFinal}": colisão com outro item do catálogo (${colisao.id}).`);
             return;
           }
 
-          // Update primary catalog item (clean name + optional descricaoTecnica)
-          await tx.itemCatalogo.update({
-            where: { id: prim.id },
-            data: {
-              item: g.nomeFinal,
-              valor: novoValorRef,
-              ...(g.descTecnica && !prim.descricaoTecnica ? { descricaoTecnica: g.descTecnica } : {}),
-            },
-          });
+          const liberarOp =
+            !prim.liberadoCotaGeralParaOP && secRows.some((s) => s.liberadoCotaGeralParaOP);
 
-          // Update all matching ItemDfd — PRESERVING valorUnit and valorTotal (R$ 0 impact!)
+          // Step 1: Migrate dependent foreign keys & ItemTecnico BEFORE deleting secondary catalog rows
+          await Promise.all([
+            tx.solicitacaoAutorizacaoCotaGeral.updateMany({
+              where: { itemCatalogoId: { in: secIds } },
+              data: { itemCatalogoId: prim.id },
+            }),
+            tx.itemTecnico.updateMany({
+              where: { categoriaId: prim.categoriaId, item: { in: [...oldNames] } },
+              data: { item: g.nomeFinal },
+            }),
+          ]);
+
+          // Step 2: Delete secondary catalog rows FIRST so renaming prim never hits @@unique([categoriaId, item])
+          await tx.itemCatalogo.deleteMany({ where: { id: { in: secIds } } });
+
+          // Step 3: Update primary catalog item + all matching ItemDfd in parallel (PRESERVING valorUnit/valorTotal!)
           const itensGrupo = allAffectedDfds.filter(
             (it) =>
               it.categoriaId === prim.categoriaId &&
               (oldNames.has(it.itemCatalogoNome ?? "") || oldNames.has(it.itemNomeLivre ?? "")),
           );
 
-          await Promise.all(
-            itensGrupo.map((it) => {
+          await Promise.all([
+            tx.itemCatalogo.update({
+              where: { id: prim.id },
+              data: {
+                item: g.nomeFinal,
+                valor: novoValorRef,
+                ...(liberarOp ? { liberadoCotaGeralParaOP: true } : {}),
+                ...(g.descTecnica && !prim.descricaoTecnica ? { descricaoTecnica: g.descTecnica } : {}),
+              },
+            }),
+            ...itensGrupo.map((it) => {
               if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
               dfdsRevalidar.add(it.dfdId);
               const orig = it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre ?? prim.item;
@@ -196,32 +228,7 @@ export async function POST(request: Request) {
                 },
               });
             }),
-          );
-
-          // Update ItemTecnico & SolicitacaoAutorizacaoCotaGeral & delete secondary catalog rows
-          if (prim.item !== g.nomeFinal) {
-            await tx.itemTecnico.updateMany({
-              where: { categoriaId: prim.categoriaId, item: prim.item },
-              data: { item: g.nomeFinal },
-            });
-          }
-          for (const sec of secRows) {
-            await tx.itemTecnico.updateMany({
-              where: { categoriaId: sec.categoriaId, item: sec.item },
-              data: { item: g.nomeFinal },
-            });
-            await tx.solicitacaoAutorizacaoCotaGeral.updateMany({
-              where: { itemCatalogoId: sec.id },
-              data: { itemCatalogoId: prim.id },
-            });
-            if (sec.liberadoCotaGeralParaOP && !prim.liberadoCotaGeralParaOP) {
-              await tx.itemCatalogo.update({
-                where: { id: prim.id },
-                data: { liberadoCotaGeralParaOP: true },
-              });
-            }
-            await tx.itemCatalogo.delete({ where: { id: sec.id } });
-          }
+          ]);
 
           log.push(`${frenteLabel} [${g.cat}]: "${g.nomeFinal}" (${secRows.length} mesclado(s), ${itensGrupo.length} ItemDfd atualizados, R$ 0 impacto)`);
         }
