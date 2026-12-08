@@ -486,7 +486,9 @@ function formatarEventoAjusteItem(h: {
     Math.abs(Number(h.valorUnitAnterior) - Number(h.valorUnitNovo)) > 0.005
   ) {
     partes.push(
-      `Valor unit. ref.: ${brl(Number(h.valorUnitAnterior))} → ${brl(Number(h.valorUnitNovo))}`,
+      h.tipoAcao === "UNIFICACAO_ITEM"
+        ? `Valor unit. padrão ETP: ${brl(Number(h.valorUnitNovo))} (DFD original preservado em ${brl(Number(h.valorUnitAnterior))})`
+        : `Valor unit. ref.: ${brl(Number(h.valorUnitAnterior))} → ${brl(Number(h.valorUnitNovo))}`,
     );
   }
   partes.push(`Justificativa: ${h.justificativa}`);

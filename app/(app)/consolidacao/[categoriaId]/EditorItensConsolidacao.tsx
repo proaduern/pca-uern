@@ -7,10 +7,12 @@ import { formatarQuantidade } from "@/lib/agrupar-itens-consolidacao";
 import {
   editarEspecificacaoItemConsolidacaoAction,
   excluirItemTecnicoConsolidacaoAction,
+  mesclarItensConsolidacaoEmLoteAction,
   padronizarItemPeloCatalogoConsolidacaoAction,
   recategorizarItemAdminAction,
   restaurarItemTecnicoConsolidacaoAction,
   validarNaoDuplicidadeGrupoAction,
+  type ModoValorPadraoEtp,
 } from "@/lib/actions/consolidacao";
 import {
   obterTimelineItemDfdAction,
@@ -46,6 +48,26 @@ export interface ItemAgrupadoPreview {
   quantidade: number;
   valorUnit: number | null;
   valorTotal: number;
+  valorUnitEtpPadronizado?: number | null;
+}
+
+const JUSTIFICATIVA_PADRAO_MESCLAGEM =
+  "Unificação técnica de itens equivalentes para padronização do objeto, racionalização da licitação e ganho de escala, preservando integralmente os quantitativos, os valores dos DFDs originais e as unidades demandantes.";
+
+function normalizarChaveNome(nome: string): string {
+  return nome.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function parseValorMonetario(raw: string): number | null {
+  const limpo = raw.trim().replace(/[R$\s]/g, "");
+  if (!limpo) return null;
+  // Se contém vírgula, trata ponto como separador de milhar e vírgula como decimal
+  const normalizado = limpo.includes(",")
+    ? limpo.replace(/\./g, "").replace(",", ".")
+    : limpo;
+  const n = Number(normalizado);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Number(n.toFixed(2));
 }
 
 export interface CatalogoOpcaoItem {
@@ -120,8 +142,22 @@ export default function EditorItensConsolidacao({
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [filtroItens, setFiltroItens] = useState("");
+  const [filtroCompilado, setFiltroCompilado] = useState("");
   const [somenteDuplicidades, setSomenteDuplicidades] = useState(false);
   const [mostrarExcluidos, setMostrarExcluidos] = useState(false);
+
+  // Seleção em lote nas duas abas
+  const [selecionadosCompilados, setSelecionadosCompilados] = useState<Set<string>>(() => new Set());
+  const [selecionadosAjustes, setSelecionadosAjustes] = useState<Set<string>>(() => new Set());
+
+  // Modal Mesclagem em Lote (compartilhado entre Tabela Compilada e Ajustar Itens)
+  const [modalMesclarItens, setModalMesclarItens] = useState<ItemConsolidadoDetalhe[] | null>(null);
+  const [mesclarDescricaoFinal, setMesclarDescricaoFinal] = useState("");
+  const [mesclarModoValor, setMesclarModoValor] = useState<ModoValorPadraoEtp>("MEDIA");
+  const [mesclarValorItemEscolhido, setMesclarValorItemEscolhido] = useState("");
+  const [mesclarValorManual, setMesclarValorManual] = useState("");
+  const [mesclarJustificativa, setMesclarJustificativa] = useState(JUSTIFICATIVA_PADRAO_MESCLAGEM);
+  const [mesclarCiente, setMesclarCiente] = useState(false);
 
   // Ordenação — Aba Tabela Compilada
   const [ordCompCol, setOrdCompCol] = useState<ColunaCompilada>("nome");
@@ -202,9 +238,15 @@ export default function EditorItensConsolidacao({
     );
   }, [itensAtivos]);
 
-  // Ordenação da Tabela Compilada
+  // Filtro + Ordenação da Tabela Compilada
   const itensAgrupadosOrdenados = useMemo(() => {
-    const lista = [...itensAgrupados];
+    const q = filtroCompilado.trim().toLowerCase();
+    const lista = q
+      ? itensAgrupados.filter(
+          (it) =>
+            it.nome.toLowerCase().includes(q) || it.demandantesTexto.toLowerCase().includes(q),
+        )
+      : [...itensAgrupados];
     const fator = ordCompDir === "asc" ? 1 : -1;
     lista.sort((a, b) => {
       switch (ordCompCol) {
@@ -221,7 +263,178 @@ export default function EditorItensConsolidacao({
       }
     });
     return lista;
-  }, [itensAgrupados, ordCompCol, ordCompDir]);
+  }, [itensAgrupados, filtroCompilado, ordCompCol, ordCompDir]);
+
+  // Itens subjacentes resolvidos a partir das seleções em lote
+  const itensSelecionadosDaCompilada = useMemo(() => {
+    if (selecionadosCompilados.size === 0) return [];
+    return itensAtivos.filter((it) => selecionadosCompilados.has(normalizarChaveNome(it.nome)));
+  }, [itensAtivos, selecionadosCompilados]);
+
+  const itensSelecionadosDosAjustes = useMemo(() => {
+    if (selecionadosAjustes.size === 0) return [];
+    return itensAtivos.filter((it) => selecionadosAjustes.has(`${it.origem}:${it.id}`));
+  }, [itensAtivos, selecionadosAjustes]);
+
+  function alternarSelecaoCompilado(chave: string) {
+    setSelecionadosCompilados((prev) => {
+      const next = new Set(prev);
+      if (next.has(chave)) next.delete(chave);
+      else next.add(chave);
+      return next;
+    });
+  }
+
+  function alternarTodosCompiladosFiltrados() {
+    const chavesVisiveis = itensAgrupadosOrdenados.map((it) => normalizarChaveNome(it.nome));
+    const todosMarcados =
+      chavesVisiveis.length > 0 && chavesVisiveis.every((k) => selecionadosCompilados.has(k));
+    setSelecionadosCompilados((prev) => {
+      const next = new Set(prev);
+      if (todosMarcados) {
+        for (const k of chavesVisiveis) next.delete(k);
+      } else {
+        for (const k of chavesVisiveis) next.add(k);
+      }
+      return next;
+    });
+  }
+
+  function alternarSelecaoAjuste(chaveItem: string) {
+    setSelecionadosAjustes((prev) => {
+      const next = new Set(prev);
+      if (next.has(chaveItem)) next.delete(chaveItem);
+      else next.add(chaveItem);
+      return next;
+    });
+  }
+
+  function alternarTodosAjustesFiltrados() {
+    const chavesVisiveis = itensAtivosFiltradosEOrdenados.map((it) => `${it.origem}:${it.id}`);
+    const todosMarcados =
+      chavesVisiveis.length > 0 && chavesVisiveis.every((k) => selecionadosAjustes.has(k));
+    setSelecionadosAjustes((prev) => {
+      const next = new Set(prev);
+      if (todosMarcados) {
+        for (const k of chavesVisiveis) next.delete(k);
+      } else {
+        for (const k of chavesVisiveis) next.add(k);
+      }
+      return next;
+    });
+  }
+
+  function abrirModalMesclagem(itensAlvo: ItemConsolidadoDetalhe[]) {
+    if (itensAlvo.length < 2) return;
+    // Pré-seleciona o nome com maior quantidade somada entre os selecionados
+    const porNome = new Map<string, { nome: string; qtd: number }>();
+    const valoresUnicos = new Set<number>();
+    for (const it of itensAlvo) {
+      const k = normalizarChaveNome(it.nome);
+      const cur = porNome.get(k);
+      if (cur) cur.qtd += it.quantidade;
+      else porNome.set(k, { nome: it.nome.trim(), qtd: it.quantidade });
+      const vUnit =
+        it.valorUnit != null
+          ? Number(it.valorUnit.toFixed(2))
+          : it.quantidade > 0
+            ? Number((it.valorTotal / it.quantidade).toFixed(2))
+            : null;
+      if (vUnit != null && vUnit > 0) valoresUnicos.add(vUnit);
+    }
+    const melhorNome =
+      [...porNome.values()].sort((a, b) => b.qtd - a.qtd)[0]?.nome ?? itensAlvo[0].nome.trim();
+    const primeiroValor = [...valoresUnicos].sort((a, b) => a - b)[0];
+
+    setModalMesclarItens(itensAlvo);
+    setMesclarDescricaoFinal(melhorNome);
+    setMesclarModoValor("MEDIA");
+    setMesclarValorItemEscolhido(primeiroValor != null ? String(primeiroValor) : "");
+    setMesclarValorManual("");
+    setMesclarJustificativa(JUSTIFICATIVA_PADRAO_MESCLAGEM);
+    setMesclarCiente(false);
+  }
+
+  const resumoModalMesclar = useMemo(() => {
+    if (!modalMesclarItens || modalMesclarItens.length === 0) return null;
+    const porNome = new Map<
+      string,
+      { nome: string; qtdTotal: number; ocorrencias: number; valorTotal: number }
+    >();
+    const porValor = new Map<number, Set<string>>();
+    const porUnidade = new Map<string, number>();
+    let qtdTotal = 0;
+    let valorTotalDfds = 0;
+
+    for (const it of modalMesclarItens) {
+      const k = normalizarChaveNome(it.nome);
+      const cur = porNome.get(k);
+      if (cur) {
+        cur.qtdTotal += it.quantidade;
+        cur.ocorrencias += 1;
+        cur.valorTotal += it.valorTotal;
+      } else {
+        porNome.set(k, {
+          nome: it.nome.trim(),
+          qtdTotal: it.quantidade,
+          ocorrencias: 1,
+          valorTotal: it.valorTotal,
+        });
+      }
+
+      const vUnit =
+        it.valorUnit != null
+          ? Number(it.valorUnit.toFixed(2))
+          : it.quantidade > 0
+            ? Number((it.valorTotal / it.quantidade).toFixed(2))
+            : null;
+      if (vUnit != null && vUnit > 0) {
+        const set = porValor.get(vUnit) ?? new Set<string>();
+        set.add(it.nome.trim());
+        porValor.set(vUnit, set);
+      }
+
+      porUnidade.set(it.unidadeNome, (porUnidade.get(it.unidadeNome) ?? 0) + it.quantidade);
+      qtdTotal += it.quantidade;
+      valorTotalDfds += it.valorTotal;
+    }
+
+    const mediaPonderada = qtdTotal > 0 ? Number((valorTotalDfds / qtdTotal).toFixed(2)) : 0;
+    const nomesDistintos = [...porNome.values()].sort((a, b) => b.qtdTotal - a.qtdTotal);
+    const valoresDistintos = [...porValor.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([valor, exemplos]) => ({ valor, exemplos: [...exemplos] }));
+    const demandantesTexto = [...porUnidade.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], "pt-BR"))
+      .map(([u, q]) => `${u} (${formatarQuantidade(q)})`)
+      .join(", ");
+
+    const valorManualParsed = parseValorMonetario(mesclarValorManual);
+    const valorItemParsed = mesclarValorItemEscolhido ? Number(mesclarValorItemEscolhido) : null;
+    const valorEtpEfetivo =
+      mesclarModoValor === "MEDIA"
+        ? mediaPonderada
+        : mesclarModoValor === "ITEM"
+          ? valorItemParsed != null && Number.isFinite(valorItemParsed) && valorItemParsed > 0
+            ? valorItemParsed
+            : null
+          : valorManualParsed;
+
+    const valorTotalEtpEfetivo =
+      valorEtpEfetivo != null ? Number((valorEtpEfetivo * qtdTotal).toFixed(2)) : null;
+
+    return {
+      nomesDistintos,
+      valoresDistintos,
+      haDivergenciaPreco: valoresDistintos.length > 1,
+      qtdTotal: Number(qtdTotal.toFixed(2)),
+      valorTotalDfds: Number(valorTotalDfds.toFixed(2)),
+      mediaPonderada,
+      demandantesTexto,
+      valorEtpEfetivo,
+      valorTotalEtpEfetivo,
+    };
+  }, [modalMesclarItens, mesclarModoValor, mesclarValorItemEscolhido, mesclarValorManual]);
 
   // Filtro + Ordenação da Aba Ajustar / Padronizar Itens
   const itensAtivosFiltradosEOrdenados = useMemo(() => {
@@ -449,19 +662,107 @@ export default function EditorItensConsolidacao({
         </div>
       )}
 
-      {/* ABA 1: TABELA COMPILADA (COM ORDENAÇÃO POR COLUNAS) */}
+      {/* ABA 1: TABELA COMPILADA (COM FILTRO, ORDENAÇÃO E MESCLAGEM EM LOTE) */}
       {aba === "compilado" && (
         <div className="space-y-3">
+          {itensAgrupados.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <input
+                  type="text"
+                  value={filtroCompilado}
+                  onChange={(e) => setFiltroCompilado(e.target.value)}
+                  placeholder="Filtrar item compilado ou unidade demandante..."
+                  className="w-full sm:w-96 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-[#003366] focus:outline-none"
+                />
+                {filtroCompilado.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFiltroCompilado("")}
+                    className="rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 transition"
+                  >
+                    ✕ Limpar filtro
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Exibindo {itensAgrupadosOrdenados.length} de {itensAgrupados.length} item(ns)
+                compilado(s)
+              </span>
+            </div>
+          )}
+
+          {podeEditar && selecionadosCompilados.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold">
+                  {selecionadosCompilados.size} item(ns) compilado(s) selecionado(s)
+                </span>
+                <span className="text-indigo-700">
+                  ({itensSelecionadosDaCompilada.length} pedido(s) • Qtd. somada:{" "}
+                  {formatarQuantidade(
+                    itensSelecionadosDaCompilada.reduce((s, it) => s + it.quantidade, 0),
+                  )}
+                  )
+                </span>
+                {selecionadosCompilados.size < 2 && (
+                  <span className="text-[11px] text-indigo-700 italic">
+                    — marque mais 1 item para mesclar
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isPending || selecionadosCompilados.size < 2 || itensSelecionadosDaCompilada.length < 2}
+                  onClick={() => abrirModalMesclagem(itensSelecionadosDaCompilada)}
+                  className="rounded-xl bg-[#003366] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#002244] disabled:opacity-50 transition"
+                >
+                  🔗 Mesclar Selecionados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelecionadosCompilados(new Set())}
+                  className="rounded-xl border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-900 hover:bg-indigo-100"
+                >
+                  Limpar seleção
+                </button>
+              </div>
+            </div>
+          )}
+
           {itensAgrupadosOrdenados.length === 0 ? (
             <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
-              Nenhum item ativo nesta demanda. Restaure um item na aba{" "}
-              <strong>Ajustar / Padronizar Itens</strong> ou devolva a demanda à PROAD.
+              {itensAgrupados.length === 0 ? (
+                <>
+                  Nenhum item ativo nesta demanda. Restaure um item na aba{" "}
+                  <strong>Ajustar / Padronizar Itens</strong> ou devolva a demanda à PROAD.
+                </>
+              ) : (
+                "Nenhum item compilado encontrado para o filtro informado."
+              )}
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-600">
                   <tr>
+                    {podeEditar && (
+                      <th className="w-9 px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="Selecionar todos os itens compilados filtrados"
+                          checked={
+                            itensAgrupadosOrdenados.length > 0 &&
+                            itensAgrupadosOrdenados.every((it) =>
+                              selecionadosCompilados.has(normalizarChaveNome(it.nome)),
+                            )
+                          }
+                          onChange={alternarTodosCompiladosFiltrados}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-[#003366] cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="px-3 py-2">#</th>
                     <th className="px-3 py-2">
                       <button
@@ -511,27 +812,53 @@ export default function EditorItensConsolidacao({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {itensAgrupadosOrdenados.map((it, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2 text-slate-400">{idx + 1}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{it.nome}</td>
-                      <td className="px-3 py-2 text-slate-600">{it.demandantesTexto}</td>
-                      <td className="px-3 py-2 text-right font-semibold text-slate-800">
-                        {formatarQuantidade(it.quantidade)}
-                      </td>
-                      <td className="px-3 py-2 text-right text-slate-600">
-                        {it.valorUnit != null ? brl(it.valorUnit) : "—"}
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold text-slate-900">
-                        {brl(it.valorTotal)}
-                      </td>
-                    </tr>
-                  ))}
+                  {itensAgrupadosOrdenados.map((it, idx) => {
+                    const chave = normalizarChaveNome(it.nome);
+                    const selecionado = selecionadosCompilados.has(chave);
+                    return (
+                      <tr
+                        key={chave}
+                        className={selecionado ? "bg-indigo-50/60 hover:bg-indigo-50" : "hover:bg-slate-50/70"}
+                      >
+                        {podeEditar && (
+                          <td className="px-3 py-2 text-center align-top">
+                            <input
+                              type="checkbox"
+                              aria-label={`Selecionar ${it.nome}`}
+                              checked={selecionado}
+                              onChange={() => alternarSelecaoCompilado(chave)}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#003366] cursor-pointer mt-0.5"
+                            />
+                          </td>
+                        )}
+                        <td className="px-3 py-2 text-slate-400">{idx + 1}</td>
+                        <td className="px-3 py-2 font-medium text-slate-900">{it.nome}</td>
+                        <td className="px-3 py-2 text-slate-600">{it.demandantesTexto}</td>
+                        <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                          {formatarQuantidade(it.quantidade)}
+                        </td>
+                        <td className="px-3 py-2 text-right text-slate-600">
+                          <div>{it.valorUnit != null ? brl(it.valorUnit) : "—"}</div>
+                          {it.valorUnitEtpPadronizado != null && (
+                            <div
+                              className="mt-0.5 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 border border-indigo-200"
+                              title="Valor unitário padrão definido na mesclagem para fins de ETP (valores originais dos DFDs preservados)"
+                            >
+                              ETP: {brl(it.valorUnitEtpPadronizado)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                          {brl(it.valorTotal)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50 font-bold text-slate-900">
-                    <td colSpan={5} className="px-3 py-2 text-right">
-                      Total Consolidado:
+                    <td colSpan={podeEditar ? 6 : 5} className="px-3 py-2 text-right">
+                      Total Consolidado (DFDs):
                     </td>
                     <td className="px-3 py-2 text-right">{brl(totalGeral)}</td>
                   </tr>
@@ -590,10 +917,65 @@ export default function EditorItensConsolidacao({
             </span>
           </div>
 
+          {podeEditar && selecionadosAjustes.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold">
+                  {selecionadosAjustes.size} item(ns) selecionado(s)
+                </span>
+                <span className="text-indigo-700">
+                  (Qtd. somada:{" "}
+                  {formatarQuantidade(
+                    itensSelecionadosDosAjustes.reduce((s, it) => s + it.quantidade, 0),
+                  )}
+                  )
+                </span>
+                {selecionadosAjustes.size < 2 && (
+                  <span className="text-[11px] text-indigo-700 italic">
+                    — marque mais 1 item para mesclar
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isPending || itensSelecionadosDosAjustes.length < 2}
+                  onClick={() => abrirModalMesclagem(itensSelecionadosDosAjustes)}
+                  className="rounded-xl bg-[#003366] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#002244] disabled:opacity-50 transition"
+                >
+                  🔗 Mesclar Selecionados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelecionadosAjustes(new Set())}
+                  className="rounded-xl border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-900 hover:bg-indigo-100"
+                >
+                  Limpar seleção
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-600">
                 <tr>
+                  {podeEditar && (
+                    <th className="w-9 px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos os itens filtrados"
+                        checked={
+                          itensAtivosFiltradosEOrdenados.length > 0 &&
+                          itensAtivosFiltradosEOrdenados.every((it) =>
+                            selecionadosAjustes.has(`${it.origem}:${it.id}`),
+                          )
+                        }
+                        onChange={alternarTodosAjustesFiltrados}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#003366] cursor-pointer"
+                      />
+                    </th>
+                  )}
                   <th className="px-3 py-2">
                     <button
                       type="button"
@@ -650,9 +1032,25 @@ export default function EditorItensConsolidacao({
                     it.nome,
                   );
                   const ocorrenciasDup = gruposDuplicidadeUnidade.get(chaveDup);
+                  const chaveSelecao = `${it.origem}:${it.id}`;
+                  const selecionado = selecionadosAjustes.has(chaveSelecao);
 
                   return (
-                    <tr key={`${it.origem}:${it.id}`} className="hover:bg-slate-50/70">
+                    <tr
+                      key={chaveSelecao}
+                      className={selecionado ? "bg-indigo-50/60 hover:bg-indigo-50" : "hover:bg-slate-50/70"}
+                    >
+                      {podeEditar && (
+                        <td className="px-3 py-2.5 text-center align-top">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar ${it.nome} (${it.unidadeNome})`}
+                            checked={selecionado}
+                            onChange={() => alternarSelecaoAjuste(chaveSelecao)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#003366] cursor-pointer mt-0.5"
+                          />
+                        </td>
+                      )}
                       <td className="px-3 py-2.5 align-top">
                         <div className="font-medium text-slate-900">{it.nome}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1722,6 +2120,289 @@ export default function EditorItensConsolidacao({
                 className="rounded-xl bg-purple-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-purple-800 disabled:opacity-50"
               >
                 {isPending ? "Movendo..." : "Confirmar Mudança de Categoria"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6: MESCLAGEM EM LOTE (TABELA COMPILADA / AJUSTAR ITENS) */}
+      {modalMesclarItens && resumoModalMesclar && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalMesclarItens(null);
+          }}
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  🔗 Mesclar Itens em Lote ({modalMesclarItens.length} pedido(s) selecionado(s))
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Os pedidos selecionados serão unificados sob uma única descrição para a
+                  licitação. Os valores dos DFDs originais e das cotas das unidades permanecem
+                  intactos.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMesclarItens(null)}
+                className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+            </div>
+
+            {/* 1. Escolha da descrição final */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                1. Escolha qual descrição adotar (ou edite abaixo) *
+              </label>
+              <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {resumoModalMesclar.nomesDistintos.map((n) => {
+                  const ativo = mesclarDescricaoFinal.trim() === n.nome;
+                  return (
+                    <label
+                      key={n.nome}
+                      className={`flex items-start justify-between gap-2 px-3 py-2 text-xs cursor-pointer transition ${
+                        ativo ? "bg-indigo-50 text-[#003366] font-semibold" : "hover:bg-slate-50 text-slate-800"
+                      }`}
+                    >
+                      <span className="flex items-start gap-2">
+                        <input
+                          type="radio"
+                          name="mesclarNomeBase"
+                          checked={ativo}
+                          onChange={() => setMesclarDescricaoFinal(n.nome)}
+                          className="mt-0.5"
+                        />
+                        <span>{n.nome}</span>
+                      </span>
+                      <span className="shrink-0 text-[11px] font-mono text-slate-500">
+                        {n.ocorrencias} ped. • Qtd. {formatarQuantidade(n.qtdTotal)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <textarea
+                rows={2}
+                value={mesclarDescricaoFinal}
+                onChange={(e) => setMesclarDescricaoFinal(e.target.value)}
+                placeholder="Descrição final padronizada do item unificado..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#003366] focus:outline-none"
+              />
+            </div>
+
+            {/* 2. Critério de Valor Unitário Padrão para fins de ETP */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">
+                  2. Valor unitário padrão para fins de ETP (preserva os valores dos DFDs originais)
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Nenhuma cota ou DFD original será alterado. Defina abaixo qual valor unitário
+                  servirá como referência no ETP e ficará registrado na timeline de cada item:
+                </p>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mesclarModoValor"
+                    checked={mesclarModoValor === "MEDIA"}
+                    onChange={() => setMesclarModoValor("MEDIA")}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <strong>Média ponderada dos DFDs</strong> —{" "}
+                    <span className="font-mono font-semibold text-emerald-700">
+                      {brl(resumoModalMesclar.mediaPonderada)}
+                    </span>{" "}
+                    <span className="text-slate-500">(padrão automático do agrupamento)</span>
+                  </span>
+                </label>
+
+                {resumoModalMesclar.valoresDistintos.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="mesclarModoValor"
+                        checked={mesclarModoValor === "ITEM"}
+                        onChange={() => setMesclarModoValor("ITEM")}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong>Escolher o valor de um dos itens selecionados</strong>
+                      </span>
+                    </label>
+                    {mesclarModoValor === "ITEM" && (
+                      <div className="ml-5">
+                        <select
+                          value={mesclarValorItemEscolhido}
+                          onChange={(e) => setMesclarValorItemEscolhido(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                        >
+                          {resumoModalMesclar.valoresDistintos.map((v) => (
+                            <option key={v.valor} value={String(v.valor)}>
+                              {brl(v.valor)} — {v.exemplos[0].slice(0, 75)}
+                              {v.exemplos.length > 1 ? ` (+${v.exemplos.length - 1})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="mesclarModoValor"
+                      checked={mesclarModoValor === "MANUAL"}
+                      onChange={() => setMesclarModoValor("MANUAL")}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong>Atribuir um valor manualmente para o ETP</strong>
+                    </span>
+                  </label>
+                  {mesclarModoValor === "MANUAL" && (
+                    <div className="ml-5 flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-600">R$</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={mesclarValorManual}
+                        onChange={(e) => setMesclarValorManual(e.target.value)}
+                        placeholder="Ex.: 14,50"
+                        className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono focus:border-[#003366] focus:outline-none"
+                      />
+                      <span className="text-[11px] text-slate-500">
+                        (aplicado apenas ao ETP e registrado na timeline)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Prévia do resultado */}
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-950 space-y-1">
+              <div className="font-bold">Prévia após mesclagem:</div>
+              <div>
+                <strong>Item único:</strong> {mesclarDescricaoFinal.trim() || "—"}
+              </div>
+              <div>
+                <strong>Qtd. Total:</strong> {formatarQuantidade(resumoModalMesclar.qtdTotal)} •{" "}
+                <strong>Demandantes:</strong> {resumoModalMesclar.demandantesTexto}
+              </div>
+              <div>
+                <strong>Total preservado nos DFDs (Cotas):</strong>{" "}
+                <span className="font-mono font-semibold">
+                  {brl(resumoModalMesclar.valorTotalDfds)}
+                </span>{" "}
+                <span className="text-blue-800">(R$ 0,00 de alteração)</span>
+              </div>
+              <div>
+                <strong>Valor padrão p/ ETP:</strong>{" "}
+                {resumoModalMesclar.valorEtpEfetivo != null ? (
+                  <>
+                    <span className="font-mono font-semibold text-indigo-900">
+                      {brl(resumoModalMesclar.valorEtpEfetivo)}
+                    </span>{" "}
+                    (Total estimado ETP:{" "}
+                    <span className="font-mono font-semibold">
+                      {brl(resumoModalMesclar.valorTotalEtpEfetivo ?? 0)}
+                    </span>
+                    )
+                  </>
+                ) : (
+                  <span className="text-red-700 font-semibold">informe um valor válido</span>
+                )}
+              </div>
+            </div>
+
+            {/* 3. Justificativa única padrão (editável) */}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                3. Justificativa única (padrão pré-preenchido — editável, gravada na timeline de
+                todos os itens mesclados) *
+              </label>
+              <textarea
+                rows={3}
+                value={mesclarJustificativa}
+                onChange={(e) => setMesclarJustificativa(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#003366] focus:outline-none"
+              />
+            </div>
+
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+              <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={mesclarCiente}
+                  onChange={(e) => setMesclarCiente(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Confirmo a mesclagem dos {modalMesclarItens.length} pedido(s) sob a descrição
+                  unificada acima, preservando os valores originais dos DFDs e registrando o valor
+                  padrão para o ETP na timeline de auditoria.
+                </span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setModalMesclarItens(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  mesclarDescricaoFinal.trim().length < 3 ||
+                  mesclarJustificativa.trim().length < 5 ||
+                  resumoModalMesclar.valorEtpEfetivo == null ||
+                  !mesclarCiente
+                }
+                onClick={() => {
+                  const itensPayload = modalMesclarItens.map((it) => ({
+                    origem: it.origem,
+                    id: it.id,
+                  }));
+                  const valorEtp = resumoModalMesclar.valorEtpEfetivo;
+                  executarAcao(
+                    async () => {
+                      await mesclarItensConsolidacaoEmLoteAction({
+                        consolidacaoId,
+                        itens: itensPayload,
+                        descricaoFinal: mesclarDescricaoFinal,
+                        modoValorEtp: mesclarModoValor,
+                        valorUnitarioEtp: valorEtp,
+                        justificativa: mesclarJustificativa,
+                      });
+                    },
+                    `${itensPayload.length} item(ns) mesclado(s) com sucesso em "${mesclarDescricaoFinal.trim()}" (DFDs originais preservados e histórico gravado na timeline)!`,
+                    () => {
+                      setModalMesclarItens(null);
+                      setSelecionadosCompilados(new Set());
+                      setSelecionadosAjustes(new Set());
+                    },
+                  );
+                }}
+                className="rounded-xl bg-[#003366] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#002244] disabled:opacity-50"
+              >
+                {isPending ? "Mesclando..." : "Confirmar Mesclagem"}
               </button>
             </div>
           </div>

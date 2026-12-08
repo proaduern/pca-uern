@@ -1,21 +1,51 @@
 import type { Prisma } from "@prisma/client";
 import { agruparItensConsolidacao } from "./agrupar-itens-consolidacao";
 
+export const PREFIXO_OBSERVACAO_VALOR_ETP = "[Valor ETP padronizado na mesclagem:";
+
+export function extrairNotaValorEtpPadronizado(observacoes?: string | null): boolean {
+  return Boolean(observacoes && observacoes.includes(PREFIXO_OBSERVACAO_VALOR_ETP));
+}
+
+function atualizarObservacaoValorEtp(
+  obsExistente: string | null | undefined,
+  novaNota: string | null,
+): string | null {
+  const linhas = (obsExistente ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith(PREFIXO_OBSERVACAO_VALOR_ETP));
+  if (novaNota) {
+    linhas.push(novaNota);
+  }
+  return linhas.length > 0 ? linhas.join("\n") : null;
+}
+
+export interface OpcoesRecompilacaoEtp {
+  /** Inicializa ItemEtp mesmo se ainda não existir (usado quando um valor padrão p/ ETP é fixado antes de abrir o ETP). */
+  inicializarSeVazio?: boolean;
+  /** Mapeia nomes antigos (normalizados em lowercase) para o novo nome final, herdando especificação/CATMAT se o destino estiver vazio. */
+  aliasesOrigemParaDestino?: Map<string, string>;
+  /** Define (ou remove com null) o valor unitário padrão de referência para fins de ETP por nome normalizado em lowercase. */
+  overrideValorUnitEtp?: Map<string, { valorUnit: number; notaObservacao: string } | null>;
+}
+
 /**
  * Recompila a tabela ItemEtp de uma consolidação preservando quaisquer especificações
- * técnicas detalhadas, unidade de medida, CATMAT/CATSER e observações já preenchidas
- * pelo Setor Técnico nos demais itens da demanda.
+ * técnicas detalhadas, unidade de medida, CATMAT/CATSER, observações e eventuais valores
+ * unitários padronizados para ETP já definidos pelo Setor Técnico.
  */
 export async function recompilarItensEtpPreservandoEspecificacoesTx(
   tx: Prisma.TransactionClient,
   consolidacaoId: string,
+  opcoes?: OpcoesRecompilacaoEtp,
 ) {
   const existentes = await tx.itemEtp.findMany({
     where: { consolidacaoTecnicaId: consolidacaoId },
   });
 
-  // Se ainda não havia ItemEtp inicializado, não precisa criar antes da hora
-  if (existentes.length === 0) return;
+  // Se ainda não havia ItemEtp inicializado e não foi solicitado inicializar, não cria antes da hora
+  if (existentes.length === 0 && !opcoes?.inicializarSeVazio) return;
 
   const mapaPreservado = new Map<
     string,
@@ -25,17 +55,46 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
       divisivel: boolean;
       catmatOuCatser: string | null;
       observacoes: string | null;
+      valorUnitarioPadronizado: number | null;
     }
   >();
 
   for (const it of existentes) {
-    mapaPreservado.set(it.item.trim().toLowerCase(), {
+    const normOrig = it.item.trim().toLowerCase().replace(/\s+/g, " ");
+    const normAlvo = opcoes?.aliasesOrigemParaDestino?.get(normOrig) ?? normOrig;
+    const temValorPadronizado = extrairNotaValorEtpPadronizado(it.observacoes);
+    const registro = {
       especificacaoCompleta: it.especificacaoCompleta,
       unidadeMedida: it.unidadeMedida,
       divisivel: it.divisivel,
       catmatOuCatser: it.catmatOuCatser,
       observacoes: it.observacoes,
-    });
+      valorUnitarioPadronizado: temValorPadronizado ? Number(it.valorUnitarioEstimado) : null,
+    };
+
+    const jaExiste = mapaPreservado.get(normAlvo);
+    if (!jaExiste) {
+      mapaPreservado.set(normAlvo, registro);
+    } else {
+      // Se for o nome exato do destino, prioriza seus metadados; preenche lacunas com os itens absorvidos
+      const ePrincipal = normOrig === normAlvo;
+      mapaPreservado.set(normAlvo, {
+        especificacaoCompleta: ePrincipal
+          ? (registro.especificacaoCompleta ?? jaExiste.especificacaoCompleta)
+          : (jaExiste.especificacaoCompleta ?? registro.especificacaoCompleta),
+        unidadeMedida: ePrincipal ? registro.unidadeMedida : jaExiste.unidadeMedida,
+        divisivel: ePrincipal ? registro.divisivel : jaExiste.divisivel,
+        catmatOuCatser: ePrincipal
+          ? (registro.catmatOuCatser ?? jaExiste.catmatOuCatser)
+          : (jaExiste.catmatOuCatser ?? registro.catmatOuCatser),
+        observacoes: ePrincipal
+          ? (registro.observacoes ?? jaExiste.observacoes)
+          : (jaExiste.observacoes ?? registro.observacoes),
+        valorUnitarioPadronizado: ePrincipal
+          ? (registro.valorUnitarioPadronizado ?? jaExiste.valorUnitarioPadronizado)
+          : (jaExiste.valorUnitarioPadronizado ?? registro.valorUnitarioPadronizado),
+      });
+    }
   }
 
   const consolidacao = await tx.consolidacaoTecnica.findUnique({
@@ -53,7 +112,9 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
     },
   });
 
-  await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: consolidacaoId } });
+  if (existentes.length > 0) {
+    await tx.itemEtp.deleteMany({ where: { consolidacaoTecnicaId: consolidacaoId } });
+  }
   if (!consolidacao) return;
 
   const agrupados = agruparItensConsolidacao([
@@ -86,7 +147,7 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
   const mapaDescCatalogo = new Map<string, string>();
   for (const ic of itensCatalogoComDesc) {
     if (!ic.descricaoTecnica?.trim()) continue;
-    const norm = ic.item.trim().toLowerCase();
+    const norm = ic.item.trim().toLowerCase().replace(/\s+/g, " ");
     mapaDescCatalogo.set(`${ic.categoriaId}::${norm}`, ic.descricaoTecnica.trim());
     if (!mapaDescCatalogo.has(norm)) {
       mapaDescCatalogo.set(norm, ic.descricaoTecnica.trim());
@@ -95,12 +156,31 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
 
   let ordem = 0;
   const novosItensEtp = agrupados.map((val) => {
-    const norm = val.nome.trim().toLowerCase();
+    const norm = val.nome.trim().toLowerCase().replace(/\s+/g, " ");
     const prev = mapaPreservado.get(norm);
     const specCatalogo =
       mapaDescCatalogo.get(`${consolidacao.categoriaId}::${norm}`) ??
       mapaDescCatalogo.get(norm) ??
       null;
+
+    let valorUnitFinal = val.valorUnit ?? 0;
+    let valorTotalFinal = val.valorTotal;
+    let observacoesFinal = prev?.observacoes ?? null;
+
+    if (opcoes?.overrideValorUnitEtp?.has(norm)) {
+      const ov = opcoes.overrideValorUnitEtp.get(norm);
+      if (ov === null || ov === undefined) {
+        // Voltou para média ponderada natural dos DFDs: remove eventual nota anterior de valor padronizado
+        observacoesFinal = atualizarObservacaoValorEtp(observacoesFinal, null);
+      } else {
+        valorUnitFinal = Number(ov.valorUnit.toFixed(2));
+        valorTotalFinal = Number((valorUnitFinal * val.quantidade).toFixed(2));
+        observacoesFinal = atualizarObservacaoValorEtp(observacoesFinal, ov.notaObservacao);
+      }
+    } else if (prev?.valorUnitarioPadronizado != null) {
+      valorUnitFinal = Number(prev.valorUnitarioPadronizado.toFixed(2));
+      valorTotalFinal = Number((valorUnitFinal * val.quantidade).toFixed(2));
+    }
 
     return {
       consolidacaoTecnicaId: consolidacaoId,
@@ -109,13 +189,13 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
       especificacaoCompleta: prev?.especificacaoCompleta ?? specCatalogo,
       quantidade: val.quantidade,
       unidadeMedida: prev?.unidadeMedida ?? "UN",
-      valorUnitarioEstimado: val.valorUnit ?? 0,
-      valorTotalEstimado: val.valorTotal,
+      valorUnitarioEstimado: valorUnitFinal,
+      valorTotalEstimado: valorTotalFinal,
       divisivel: prev?.divisivel ?? consolidacao.categoria.tipo === "MATERIAL",
       tipoBem: val.tipoBem,
       unidadesDemandantes: val.demandantesTexto,
       catmatOuCatser: prev?.catmatOuCatser ?? null,
-      observacoes: prev?.observacoes ?? null,
+      observacoes: observacoesFinal,
     };
   });
 

@@ -12,6 +12,7 @@ import BannerDiligenciaAgente from "./BannerDiligenciaAgente";
 import IniciarDocumentoBotao from "../../../../IniciarDocumentoBotao";
 import { criarEtpAction } from "@/lib/actions/etp-riscos";
 import { obterOuInicializarItensEtp } from "@/lib/itens-etp";
+import { extrairNotaValorEtpPadronizado } from "@/lib/recategorizacao-admin";
 import EditorItensConsolidacao, {
   type ItemConsolidadoDetalhe,
 } from "../../EditorItensConsolidacao";
@@ -175,6 +176,20 @@ export default async function EtpPage({
   }));
 
   const itensEtp = await obterOuInicializarItensEtp(consolidacaoId);
+  const mapaValorEtpPadronizado = new Map<string, number>();
+  for (const ie of itensEtp) {
+    if (extrairNotaValorEtpPadronizado(ie.observacoes)) {
+      mapaValorEtpPadronizado.set(
+        ie.item.trim().toLowerCase().replace(/\s+/g, " "),
+        ie.valorUnitarioEstimado,
+      );
+    }
+  }
+  const itensAgrupadosComEtp = itensAgrupados.map((it) => ({
+    ...it,
+    valorUnitEtpPadronizado:
+      mapaValorEtpPadronizado.get(it.nome.trim().toLowerCase().replace(/\s+/g, " ")) ?? null,
+  }));
   const mapaCatalogoPorChave = new Map<
     string,
     { id: string; descricaoTecnica: string | null }
@@ -293,7 +308,7 @@ export default async function EtpPage({
         }))}
         itensAtivos={itensAtivosDetalhes}
         itensExcluidos={itensExcluidosDetalhes}
-        itensAgrupados={itensAgrupados}
+        itensAgrupados={itensAgrupadosComEtp}
         catalogoOpcoes={catalogoOpcoes}
         tituloSecao="Itens Consolidados objeto da licitação — anexo automático do ETP / TR"
       />

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { obterSessao } from "@/lib/auth";
 import { carregarDfdConsolidadoParaPdf } from "@/lib/pdf/carregar-dfd-consolidado";
 import { agruparItensConsolidacao } from "@/lib/agrupar-itens-consolidacao";
+import { extrairNotaValorEtpPadronizado } from "@/lib/recategorizacao-admin";
 import DfdConsolidadoForm from "./DfdConsolidadoForm";
 import EditorItensConsolidacao, {
   type ItemConsolidadoDetalhe,
@@ -44,6 +45,9 @@ export default async function EditarDfdConsolidadoPage({
           include: { _count: { select: { historicoAjustes: true } } },
           orderBy: { createdAt: "asc" },
         },
+        itensEtp: {
+          select: { item: true, valorUnitarioEstimado: true, observacoes: true },
+        },
       },
     }),
     prisma.itemCatalogo.findMany({
@@ -75,6 +79,16 @@ export default async function EditarDfdConsolidadoPage({
   const itensDfdAtivos = consolidacao.itensDfd.filter((it) => !it.excluidoTecnicamente);
   const itensTecnicosAtivos = consolidacao.itensTecnicos.filter((it) => !it.excluidoTecnicamente);
 
+  const mapaValorEtpPadronizado = new Map<string, number>();
+  for (const ie of consolidacao.itensEtp) {
+    if (extrairNotaValorEtpPadronizado(ie.observacoes)) {
+      mapaValorEtpPadronizado.set(
+        ie.item.trim().toLowerCase().replace(/\s+/g, " "),
+        Number(ie.valorUnitarioEstimado),
+      );
+    }
+  }
+
   const itensAgrupados = agruparItensConsolidacao([
     ...itensDfdAtivos.map((it) => ({
       nome: it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)",
@@ -96,7 +110,11 @@ export default async function EditarDfdConsolidadoPage({
       categoriaNome: consolidacao.categoria.nome,
       tipoBem: it.tipoBem,
     })),
-  ]);
+  ]).map((it) => ({
+    ...it,
+    valorUnitEtpPadronizado:
+      mapaValorEtpPadronizado.get(it.nome.trim().toLowerCase().replace(/\s+/g, " ")) ?? null,
+  }));
 
   const mapearDetalheDfd = (
     it: (typeof consolidacao.itensDfd)[number],

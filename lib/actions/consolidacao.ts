@@ -6,7 +6,9 @@ import { exigirSetorTecnico } from "@/lib/auth";
 import { resolverPcaEmAtuacao } from "@/lib/pca-contexto";
 import { validarDataConclusao } from "@/lib/consolidacao";
 import { extrairCodigosPncpDistintos } from "@/lib/agrupar-itens-consolidacao";
+import { brl } from "@/lib/formato";
 import {
+  PREFIXO_OBSERVACAO_VALOR_ETP,
   recompilarItensEtpPreservandoEspecificacoesTx,
   sincronizarMovimentacaoCategoriaItemTx,
 } from "@/lib/recategorizacao-admin";
@@ -1105,6 +1107,260 @@ export async function editarEspecificacaoItemConsolidacaoAction(input: {
   revalidarRotasConsolidacao(cons.categoriaId, cons.id);
 }
 
+
+export type ModoValorPadraoEtp = "MEDIA" | "ITEM" | "MANUAL";
+
+/**
+ * Mescla/unifica 2 ou mais itens (ItemDfd e/ou ItemTecnico) de uma mesma Consolidação
+ * Técnica em uma única descrição padronizada, com justificativa única gravada na timeline
+ * de cada item afetado.
+ *
+ * Regra financeira: preserva integralmente `valorUnit` e `valorTotal` de cada DFD original
+ * (R$ 0,00 de impacto nas cotas das unidades). O valor unitário padrão escolhido pelo
+ * Setor Técnico (média ponderada, valor de um item ou valor atribuído manualmente) é
+ * registrado na timeline e aplicado exclusivamente para fins de ETP (ItemEtp).
+ */
+export async function mesclarItensConsolidacaoEmLoteAction(input: {
+  consolidacaoId: string;
+  itens: Array<{ origem: "dfd" | "tecnico"; id: string }>;
+  descricaoFinal: string;
+  modoValorEtp: ModoValorPadraoEtp;
+  valorUnitarioEtp?: number | null;
+  justificativa: string;
+}) {
+  const { sessao, cons, autorNome, setorTecnicoId } = await exigirPermissaoAjusteConsolidacao(
+    input.consolidacaoId,
+  );
+
+  const descricaoFinalLimpa = input.descricaoFinal.trim();
+  const justificativaLimpa = input.justificativa.trim();
+  if (descricaoFinalLimpa.length < 3) {
+    throw new Error("Informe uma descrição final válida para o item unificado (mínimo 3 caracteres).");
+  }
+  if (justificativaLimpa.length < 5) {
+    throw new Error("Informe a justificativa técnica da mesclagem (mínimo 5 caracteres).");
+  }
+
+  const dfdIds = [...new Set(input.itens.filter((i) => i.origem === "dfd").map((i) => i.id))];
+  const tecIds = [...new Set(input.itens.filter((i) => i.origem === "tecnico").map((i) => i.id))];
+  if (dfdIds.length + tecIds.length < 2) {
+    throw new Error("Selecione ao menos 2 itens para realizar a mesclagem.");
+  }
+
+  if (
+    (input.modoValorEtp === "ITEM" || input.modoValorEtp === "MANUAL") &&
+    (input.valorUnitarioEtp == null ||
+      Number.isNaN(Number(input.valorUnitarioEtp)) ||
+      Number(input.valorUnitarioEtp) <= 0)
+  ) {
+    throw new Error("Informe um valor unitário padrão válido (maior que zero) para fins de ETP.");
+  }
+
+  const agora = new Date();
+
+  const resumo = await prisma.$transaction(
+    async (tx) => {
+      const [itensDfd, itensTec] = await Promise.all([
+        dfdIds.length > 0
+          ? tx.itemDfd.findMany({
+              where: {
+                id: { in: dfdIds },
+                consolidacaoTecnicaId: cons.id,
+                excluidoTecnicamente: false,
+              },
+            })
+          : Promise.resolve([]),
+        tecIds.length > 0
+          ? tx.itemTecnico.findMany({
+              where: {
+                id: { in: tecIds },
+                consolidacaoTecnicaId: cons.id,
+                excluidoTecnicamente: false,
+              },
+            })
+          : Promise.resolve([]),
+      ]);
+
+      if (itensDfd.length + itensTec.length < 2) {
+        throw new Error(
+          "Os itens selecionados não foram encontrados ativos nesta demanda. Atualize a página e tente novamente.",
+        );
+      }
+
+      // Calcula média ponderada real sobre os itens selecionados (preservando DFDs)
+      let somaQtd = 0;
+      let somaTotal = 0;
+      for (const it of itensDfd) {
+        somaQtd += it.quantidade != null ? Number(it.quantidade) : 1;
+        somaTotal += Number(it.valorTotal || 0);
+      }
+      for (const it of itensTec) {
+        somaQtd += Number(it.quantidade);
+        somaTotal += Number(it.valorTotal || 0);
+      }
+      const mediaPonderada = somaQtd > 0 ? Number((somaTotal / somaQtd).toFixed(2)) : 0;
+
+      const valorEtpEfetivo =
+        input.modoValorEtp === "MEDIA"
+          ? mediaPonderada
+          : Number(Number(input.valorUnitarioEtp).toFixed(2));
+
+      const descCriterioValor =
+        input.modoValorEtp === "MEDIA"
+          ? `Média ponderada dos DFDs (${brl(valorEtpEfetivo)})`
+          : input.modoValorEtp === "ITEM"
+            ? `Valor de item selecionado (${brl(valorEtpEfetivo)})`
+            : `Valor atribuído manualmente (${brl(valorEtpEfetivo)})`;
+
+      const justificativaCompleta = `${justificativaLimpa} [Valor padrão p/ ETP: ${descCriterioValor}; valores originais dos DFDs preservados]`;
+
+      const destNorm = descricaoFinalLimpa.toLowerCase().replace(/\s+/g, " ");
+      const aliasesOrigemParaDestino = new Map<string, string>();
+      const historicosCriar: Array<{
+        consolidacaoTecnicaId: string;
+        itemDfdId?: string;
+        itemTecnicoId?: string;
+        tipoAcao: string;
+        descricaoAnterior: string;
+        descricaoNova: string;
+        quantidadeAnterior: number;
+        quantidadeNova: number;
+        valorUnitAnterior: number | null;
+        valorUnitNovo: number;
+        justificativa: string;
+        autorNome: string;
+        autorPerfil: string;
+        setorTecnicoId: string;
+        createdAt: Date;
+      }> = [];
+
+      // Atualiza ItemDfd preservando 100% valorUnit e valorTotal originais
+      await Promise.all(
+        itensDfd.map((it) => {
+          const descAnterior = (it.itemCatalogoNome ?? it.itemNomeLivre ?? "(sem nome)").trim();
+          aliasesOrigemParaDestino.set(descAnterior.toLowerCase().replace(/\s+/g, " "), destNorm);
+          const qtd = it.quantidade != null ? Number(it.quantidade) : 1;
+          const vUnitOrig = it.valorUnit != null ? Number(it.valorUnit) : null;
+
+          historicosCriar.push({
+            consolidacaoTecnicaId: cons.id,
+            itemDfdId: it.id,
+            tipoAcao: "UNIFICACAO_ITEM",
+            descricaoAnterior: descAnterior,
+            descricaoNova: descricaoFinalLimpa,
+            quantidadeAnterior: qtd,
+            quantidadeNova: qtd,
+            valorUnitAnterior: vUnitOrig,
+            valorUnitNovo: valorEtpEfetivo,
+            justificativa: justificativaCompleta,
+            autorNome,
+            autorPerfil: sessao.tipo,
+            setorTecnicoId,
+            createdAt: agora,
+          });
+
+          return tx.itemDfd.update({
+            where: { id: it.id },
+            data: {
+              ...(it.itemSubstituidoNome
+                ? {}
+                : {
+                    itemSubstituidoNome: descAnterior,
+                    itemSubstituidoValorUnit: it.valorUnit,
+                    itemSubstituidoTipoBem: it.tipoBem,
+                  }),
+              ...(it.itemCatalogoNome != null
+                ? { itemCatalogoNome: descricaoFinalLimpa, itemNomeLivre: null }
+                : { itemNomeLivre: descricaoFinalLimpa }),
+              substituicaoJustificativa: justificativaCompleta,
+              substituicaoPorId: setorTecnicoId,
+              substituicaoEm: agora,
+            },
+          });
+        }),
+      );
+
+      // Atualiza ItemTecnico preservando 100% valorUnit e valorTotal originais
+      await Promise.all(
+        itensTec.map((it) => {
+          const descAnterior = it.item.trim();
+          aliasesOrigemParaDestino.set(descAnterior.toLowerCase().replace(/\s+/g, " "), destNorm);
+          const qtd = Number(it.quantidade);
+          const vUnitOrig = Number(it.valorUnit);
+
+          historicosCriar.push({
+            consolidacaoTecnicaId: cons.id,
+            itemTecnicoId: it.id,
+            tipoAcao: "UNIFICACAO_ITEM",
+            descricaoAnterior: descAnterior,
+            descricaoNova: descricaoFinalLimpa,
+            quantidadeAnterior: qtd,
+            quantidadeNova: qtd,
+            valorUnitAnterior: vUnitOrig,
+            valorUnitNovo: valorEtpEfetivo,
+            justificativa: justificativaCompleta,
+            autorNome,
+            autorPerfil: sessao.tipo,
+            setorTecnicoId,
+            createdAt: agora,
+          });
+
+          return tx.itemTecnico.update({
+            where: { id: it.id },
+            data: {
+              ...(it.itemSubstituidoNome
+                ? {}
+                : {
+                    itemSubstituidoNome: descAnterior,
+                    itemSubstituidoValorUnit: it.valorUnit,
+                    itemSubstituidoTipoBem: it.tipoBem,
+                  }),
+              item: descricaoFinalLimpa,
+              substituicaoJustificativa: justificativaCompleta,
+              substituicaoEm: agora,
+            },
+          });
+        }),
+      );
+
+      if (historicosCriar.length > 0) {
+        await tx.historicoAjusteItem.createMany({ data: historicosCriar });
+      }
+
+      const overrideValorUnitEtp = new Map<
+        string,
+        { valorUnit: number; notaObservacao: string } | null
+      >();
+      if (input.modoValorEtp === "MEDIA") {
+        overrideValorUnitEtp.set(destNorm, null);
+      } else {
+        const notaObservacao = `${PREFIXO_OBSERVACAO_VALOR_ETP} ${brl(valorEtpEfetivo)} — ${
+          input.modoValorEtp === "ITEM" ? "valor de item selecionado" : "valor atribuído manualmente"
+        }; DFDs originais preservados]`;
+        overrideValorUnitEtp.set(destNorm, {
+          valorUnit: valorEtpEfetivo,
+          notaObservacao,
+        });
+      }
+
+      await recompilarItensEtpPreservandoEspecificacoesTx(tx, cons.id, {
+        inicializarSeVazio: input.modoValorEtp !== "MEDIA",
+        aliasesOrigemParaDestino,
+        overrideValorUnitEtp,
+      });
+
+      return {
+        totalItensMesclados: itensDfd.length + itensTec.length,
+        descricaoFinal: descricaoFinalLimpa,
+        valorUnitarioEtp: valorEtpEfetivo,
+      };
+    },
+    { maxWait: 15000, timeout: 30000 },
+  );
+
+  revalidarRotasConsolidacao(cons.categoriaId, cons.id);
+  return resumo;
+}
 
 /**
  * Retira/exclui tecnicamente um item da consolidação (soft-delete),
