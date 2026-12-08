@@ -94,7 +94,7 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
   }
 
   let ordem = 0;
-  for (const val of agrupados) {
+  const novosItensEtp = agrupados.map((val) => {
     const norm = val.nome.trim().toLowerCase();
     const prev = mapaPreservado.get(norm);
     const specCatalogo =
@@ -102,23 +102,25 @@ export async function recompilarItensEtpPreservandoEspecificacoesTx(
       mapaDescCatalogo.get(norm) ??
       null;
 
-    await tx.itemEtp.create({
-      data: {
-        consolidacaoTecnicaId: consolidacaoId,
-        ordem: ordem++,
-        item: val.nome,
-        especificacaoCompleta: prev?.especificacaoCompleta ?? specCatalogo,
-        quantidade: val.quantidade,
-        unidadeMedida: prev?.unidadeMedida ?? "UN",
-        valorUnitarioEstimado: val.valorUnit ?? 0,
-        valorTotalEstimado: val.valorTotal,
-        divisivel: prev?.divisivel ?? consolidacao.categoria.tipo === "MATERIAL",
-        tipoBem: val.tipoBem,
-        unidadesDemandantes: val.demandantesTexto,
-        catmatOuCatser: prev?.catmatOuCatser ?? null,
-        observacoes: prev?.observacoes ?? null,
-      },
-    });
+    return {
+      consolidacaoTecnicaId: consolidacaoId,
+      ordem: ordem++,
+      item: val.nome,
+      especificacaoCompleta: prev?.especificacaoCompleta ?? specCatalogo,
+      quantidade: val.quantidade,
+      unidadeMedida: prev?.unidadeMedida ?? "UN",
+      valorUnitarioEstimado: val.valorUnit ?? 0,
+      valorTotalEstimado: val.valorTotal,
+      divisivel: prev?.divisivel ?? consolidacao.categoria.tipo === "MATERIAL",
+      tipoBem: val.tipoBem,
+      unidadesDemandantes: val.demandantesTexto,
+      catmatOuCatser: prev?.catmatOuCatser ?? null,
+      observacoes: prev?.observacoes ?? null,
+    };
+  });
+
+  if (novosItensEtp.length > 0) {
+    await tx.itemEtp.createMany({ data: novosItensEtp });
   }
 }
 

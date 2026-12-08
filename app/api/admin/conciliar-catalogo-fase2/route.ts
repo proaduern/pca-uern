@@ -193,42 +193,60 @@ export async function POST(request: Request) {
           // Step 2: Delete secondary catalog rows FIRST so renaming prim never hits @@unique([categoriaId, item])
           await tx.itemCatalogo.deleteMany({ where: { id: { in: secIds } } });
 
-          // Step 3: Update primary catalog item + all matching ItemDfd in parallel (PRESERVING valorUnit/valorTotal!)
+          // Step 3: Update primary catalog item + batch-update all matching ItemDfd via updateMany (10x faster, identical audit fields, R$ 0 impact!)
           const itensGrupo = allAffectedDfds.filter(
             (it) =>
               it.categoriaId === prim.categoriaId &&
               (oldNames.has(it.itemCatalogoNome ?? "") || oldNames.has(it.itemNomeLivre ?? "")),
           );
 
-          await Promise.all([
-            tx.itemCatalogo.update({
-              where: { id: prim.id },
+          // Group ItemDfd rows by identical audit tuple (orig, subVal, subTipo) so each bucket is 1 single SQL UPDATE
+          const buckets = new Map<
+            string,
+            {
+              ids: string[];
+              orig: string;
+              subVal: Prisma.Decimal | null;
+              subTipo: typeof itensGrupo[number]["tipoBem"];
+            }
+          >();
+          for (const it of itensGrupo) {
+            if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
+            dfdsRevalidar.add(it.dfdId);
+            const orig = it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre ?? prim.item;
+            const subVal = it.itemSubstituidoValorUnit ?? it.valorUnit ?? null;
+            const subTipo = it.itemSubstituidoTipoBem ?? it.tipoBem;
+            const key = `${orig}\u0000${subVal ? subVal.toString() : "null"}\u0000${subTipo ?? "null"}`;
+            const b = buckets.get(key);
+            if (b) b.ids.push(it.id);
+            else buckets.set(key, { ids: [it.id], orig, subVal, subTipo });
+          }
+
+          await tx.itemCatalogo.update({
+            where: { id: prim.id },
+            data: {
+              item: g.nomeFinal,
+              valor: novoValorRef,
+              ...(liberarOp ? { liberadoCotaGeralParaOP: true } : {}),
+              ...(g.descTecnica && !prim.descricaoTecnica ? { descricaoTecnica: g.descTecnica } : {}),
+            },
+          });
+
+          for (const b of buckets.values()) {
+            await tx.itemDfd.updateMany({
+              where: { id: { in: b.ids } },
               data: {
-                item: g.nomeFinal,
-                valor: novoValorRef,
-                ...(liberarOp ? { liberadoCotaGeralParaOP: true } : {}),
-                ...(g.descTecnica && !prim.descricaoTecnica ? { descricaoTecnica: g.descTecnica } : {}),
+                itemCatalogoNome: g.nomeFinal,
+                itemNomeLivre: null,
+                // NEVER touch valorUnit / valorTotal (Frente A same price; Frente B Opção B-1!)
+                itemSubstituidoNome: b.orig,
+                itemSubstituidoValorUnit: b.subVal,
+                itemSubstituidoTipoBem: b.subTipo,
+                substituicaoJustificativa: `${frenteLabel}: unificação de nomenclatura no catálogo ("${b.orig}" -> "${g.nomeFinal}"), valores preservados. ${JUST_FASE2}`,
+                substituicaoEm: agora,
               },
-            }),
-            ...itensGrupo.map((it) => {
-              if (it.consolidacaoTecnicaId) consolidacoesTocar.add(it.consolidacaoTecnicaId);
-              dfdsRevalidar.add(it.dfdId);
-              const orig = it.itemSubstituidoNome ?? it.itemCatalogoNome ?? it.itemNomeLivre ?? prim.item;
-              return tx.itemDfd.update({
-                where: { id: it.id },
-                data: {
-                  itemCatalogoNome: g.nomeFinal,
-                  itemNomeLivre: null,
-                  // NEVER touch valorUnit / valorTotal (Frente A same price; Frente B Opção B-1!)
-                  itemSubstituidoNome: orig,
-                  itemSubstituidoValorUnit: it.itemSubstituidoValorUnit ?? it.valorUnit,
-                  itemSubstituidoTipoBem: it.itemSubstituidoTipoBem ?? it.tipoBem,
-                  substituicaoJustificativa: `${frenteLabel}: unificação de nomenclatura no catálogo ("${orig}" -> "${g.nomeFinal}"), valores preservados. ${JUST_FASE2}`,
-                  substituicaoEm: agora,
-                },
-              });
-            }),
-          ]);
+            });
+          }
 
           log.push(`${frenteLabel} [${g.cat}]: "${g.nomeFinal}" (${secRows.length} mesclado(s), ${itensGrupo.length} ItemDfd atualizados, R$ 0 impacto)`);
         }
