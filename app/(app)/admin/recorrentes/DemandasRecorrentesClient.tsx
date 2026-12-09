@@ -11,6 +11,8 @@ import {
   Copy,
   Edit3,
   Layers,
+  Link2,
+  Link2Off,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -29,6 +31,8 @@ import {
   excluirDemandaRecorrenteAction,
   liberarUnidadeNaCategoriaAction,
   salvarDemandaRecorrenteAction,
+  sincronizarTodasRecorrentesComSgcAction,
+  vincularSgcDemandaRecorrenteAction,
 } from "@/lib/actions/recorrentes";
 import type {
   Enquadramento,
@@ -68,6 +72,37 @@ export interface RecorrenteDTO {
   origemDfdId: string | null;
   ordem: number;
   observacoes: string | null;
+  sgcContratoId: string | null;
+  sgcRascunhoId: string | null;
+  sgcOrigemVinculo: string | null;
+  sgcNumeroContrato: string | null;
+  sgcProcessoSei: string | null;
+  sgcFornecedorNome: string | null;
+  sgcFornecedorCnpj: string | null;
+  sgcStatusContrato: string | null;
+  sgcVigenciaInicio: string | null;
+  sgcVigenciaFim: string | null;
+  sgcValorAnualizado: number | null;
+  sgcAnosVigencia: number | null;
+  sgcSincronizadoEm: string | null;
+}
+
+export interface OpcaoSgcRecorrenteDTO {
+  id: string;
+  origem: "CONTRATO" | "RASCUNHO";
+  numeroContrato: string;
+  processoSeiMae: string;
+  objeto: string;
+  fornecedorNome: string;
+  fornecedorCnpj: string;
+  status: string;
+  vigenciaInicio: string | null;
+  vigenciaFim: string | null;
+  valorGlobal: number;
+  valorAnualizado: number;
+  anosVigencia: number;
+  pcaRecorrenteId: string | null;
+  pcaRecorrenteTitulo: string | null;
 }
 
 export interface DfdRefDTO {
@@ -93,6 +128,8 @@ interface Props {
   setoresTecnicos: { id: string; nome: string }[];
   recorrentes: RecorrenteDTO[];
   dfdsReferencia: DfdRefDTO[];
+  sgcConectado: boolean;
+  sgcOpcoes: OpcaoSgcRecorrenteDTO[];
 }
 
 function temConflitoVisibilidade(
@@ -112,6 +149,8 @@ export default function DemandasRecorrentesClient({
   setoresTecnicos,
   recorrentes,
   dfdsReferencia,
+  sgcConectado,
+  sgcOpcoes,
 }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -119,7 +158,7 @@ export default function DemandasRecorrentesClient({
   const [aba, setAba] = useState<"CATEGORIAS" | "UNIDADES">("CATEGORIAS");
   const [busca, setBusca] = useState("");
   const [filtroStatus, setFiltroStatus] = useState<
-    "TODAS" | "COM_RECORRENCIA" | "SEM_RECORRENCIA" | "CONFLITO"
+    "TODAS" | "COM_RECORRENCIA" | "SEM_RECORRENCIA" | "CONFLITO" | "VINCULADAS_SGC"
   >("TODAS");
   const [filtroSetorId, setFiltroSetorId] = useState("");
   const [filtroUnidadeId, setFiltroUnidadeId] = useState("");
@@ -127,6 +166,11 @@ export default function DemandasRecorrentesClient({
   const [feedback, setFeedback] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(
     null,
   );
+
+  // Modal de Vínculo Bidirecional PCA ↔ SGC
+  const [modalSgcRecorrente, setModalSgcRecorrente] = useState<RecorrenteDTO | null>(null);
+  const [buscaSgc, setBuscaSgc] = useState("");
+  const [filtroOrigemSgc, setFiltroOrigemSgc] = useState<"TODOS" | "CONTRATO" | "RASCUNHO">("TODOS");
 
   // Estado do modal Criar / Editar
   const [modalAberto, setModalAberto] = useState(false);
@@ -173,6 +217,9 @@ export default function DemandasRecorrentesClient({
     const conflitos = ativos.filter((r) =>
       temConflitoVisibilidade(catPorId.get(r.categoriaId), r.unidadeId),
     ).length;
+    const vinculadasSgc = recorrentes.filter(
+      (r) => Boolean(r.sgcContratoId || r.sgcRascunhoId),
+    ).length;
     return {
       totalCategorias: categorias.length,
       catsComRecorrencia: catsComAtivo.size,
@@ -181,6 +228,7 @@ export default function DemandasRecorrentesClient({
       unidadesContempladas: unidsComAtivo.size,
       valorTotalRef,
       conflitos,
+      vinculadasSgc,
     };
   }, [categorias.length, recorrentes, catPorId]);
 
@@ -196,6 +244,12 @@ export default function DemandasRecorrentesClient({
       if (filtroStatus === "COM_RECORRENCIA" && recs.length === 0) return false;
       if (filtroStatus === "SEM_RECORRENCIA" && recs.length > 0) return false;
       if (filtroStatus === "CONFLITO" && !temConflitoCat) return false;
+      if (
+        filtroStatus === "VINCULADAS_SGC" &&
+        !recs.some((r) => Boolean(r.sgcContratoId || r.sgcRascunhoId))
+      ) {
+        return false;
+      }
       if (filtroSetorId && c.setorTecnicoId !== filtroSetorId) return false;
       if (
         filtroUnidadeId &&
@@ -422,6 +476,60 @@ export default function DemandasRecorrentesClient({
     });
   }
 
+  function abrirModalSgc(r: RecorrenteDTO) {
+    setModalSgcRecorrente(r);
+    setBuscaSgc("");
+    setFiltroOrigemSgc("TODOS");
+  }
+
+  function handleVincularSgc(
+    recorrenteId: string,
+    alvo: { alvoTipo: "CONTRATO" | "RASCUNHO"; alvoId: string } | null,
+  ) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await vincularSgcDemandaRecorrenteAction(recorrenteId, alvo);
+      if (res.erro) {
+        setFeedback({ tipo: "erro", texto: res.erro });
+      } else {
+        setFeedback({ tipo: "ok", texto: res.mensagem ?? "Vínculo atualizado." });
+        setModalSgcRecorrente(null);
+      }
+      router.refresh();
+    });
+  }
+
+  function handleSincronizarSgc() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await sincronizarTodasRecorrentesComSgcAction();
+      if (res.erro) setFeedback({ tipo: "erro", texto: res.erro });
+      else setFeedback({ tipo: "ok", texto: res.mensagem ?? "Sincronizado com o SGC." });
+      router.refresh();
+    });
+  }
+
+  const sgcOpcoesFiltradas = useMemo(() => {
+    const q = buscaSgc.trim().toLowerCase();
+    return sgcOpcoes.filter((op) => {
+      if (filtroOrigemSgc !== "TODOS" && op.origem !== filtroOrigemSgc) return false;
+      if (!q) return true;
+      return (
+        op.numeroContrato.toLowerCase().includes(q) ||
+        op.fornecedorNome.toLowerCase().includes(q) ||
+        op.fornecedorCnpj.toLowerCase().includes(q) ||
+        op.processoSeiMae.toLowerCase().includes(q) ||
+        op.objeto.toLowerCase().includes(q)
+      );
+    });
+  }, [sgcOpcoes, buscaSgc, filtroOrigemSgc]);
+
+  function formatarDataPtBr(iso: string | null) {
+    if (!iso) return "—";
+    const d = iso.slice(0, 10).split("-");
+    return d.length === 3 ? `${d[2]}/${d[1]}/${d[0]}` : iso;
+  }
+
   return (
     <div className="space-y-5">
       {/* Cabeçalho */}
@@ -449,6 +557,20 @@ export default function DemandasRecorrentesClient({
               Aplicar carga inicial conciliada
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleSincronizarSgc}
+            disabled={isPending || !sgcConectado}
+            title={
+              sgcConectado
+                ? `Sincronizar vigências e valores anualizados com o SGC (${sgcOpcoes.length} contratos/rascunhos disponíveis)`
+                : "SGC temporariamente indisponível"
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 shadow-xs hover:bg-indigo-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isPending ? "animate-spin" : ""}`} />
+            Sincronizar com SGC ({metricas.vinculadasSgc})
+          </button>
           <button
             type="button"
             onClick={() => abrirModalNovo()}
@@ -624,6 +746,7 @@ export default function DemandasRecorrentesClient({
             >
               <option value="TODAS">Status: Todas as categorias</option>
               <option value="COM_RECORRENCIA">Apenas com recorrência vinculada</option>
+              <option value="VINCULADAS_SGC">Apenas vinculadas ao SGC ({metricas.vinculadasSgc})</option>
               <option value="SEM_RECORRENCIA">Apenas sem recorrência</option>
               <option value="CONFLITO">Apenas com conflito de visibilidade</option>
             </select>
@@ -790,6 +913,43 @@ export default function DemandasRecorrentesClient({
                                 <div className="font-medium text-slate-900">
                                   {r.titulo}
                                 </div>
+                                {(r.sgcContratoId || r.sgcRascunhoId) && (
+                                  <div
+                                    className={`mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                                      r.sgcStatusContrato === "ENCERRADO" ||
+                                      r.sgcStatusContrato === "RESCINDIDO"
+                                        ? "border-red-200 bg-red-50 text-red-800"
+                                        : r.sgcOrigemVinculo === "RASCUNHO"
+                                          ? "border-amber-200 bg-amber-50 text-amber-900"
+                                          : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                                    }`}
+                                  >
+                                    <Link2 className="h-3 w-3 shrink-0" />
+                                    <span className="font-bold">
+                                      {r.sgcOrigemVinculo === "RASCUNHO"
+                                        ? `SGC Rascunho ${r.sgcNumeroContrato || ""}`
+                                        : `SGC CT ${r.sgcNumeroContrato || ""}`}
+                                    </span>
+                                    {r.sgcFornecedorNome && (
+                                      <span className="truncate max-w-[220px]">
+                                        · {r.sgcFornecedorNome}
+                                      </span>
+                                    )}
+                                    {r.sgcVigenciaFim && (
+                                      <span>· Fim: {formatarDataPtBr(r.sgcVigenciaFim)}</span>
+                                    )}
+                                    {r.sgcValorAnualizado != null && r.sgcValorAnualizado > 0 && (
+                                      <span className="font-semibold">
+                                        · Anual SGC: {brl(r.sgcValorAnualizado)}
+                                      </span>
+                                    )}
+                                    {r.sgcAnosVigencia != null && r.sgcAnosVigencia >= 10 && (
+                                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800">
+                                        Limite 10 anos → Nova Licitação
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                                 {r.observacoes && (
                                   <div className="text-[11px] text-slate-500">
                                     {r.observacoes}
@@ -816,6 +976,24 @@ export default function DemandasRecorrentesClient({
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  title={
+                                    r.sgcContratoId || r.sgcRascunhoId
+                                      ? "Gerenciar vínculo bidirecional com o SGC"
+                                      : "Vincular a contrato ou rascunho no SGC"
+                                  }
+                                  disabled={isPending}
+                                  onClick={() => abrirModalSgc(r)}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                    r.sgcContratoId || r.sgcRascunhoId
+                                      ? "border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                                      : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
+                                  }`}
+                                >
+                                  <Link2 className="h-3 w-3" />
+                                  <span>{r.sgcContratoId || r.sgcRascunhoId ? "SGC" : "Vincular SGC"}</span>
+                                </button>
                                 <button
                                   type="button"
                                   title={r.ativo ? "Pausar recorrência" : "Ativar recorrência"}
@@ -964,14 +1142,35 @@ export default function DemandasRecorrentesClient({
                               Pausado
                             </span>
                           )}
+                          {(r.sgcContratoId || r.sgcRascunhoId) && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                r.sgcOrigemVinculo === "RASCUNHO"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              <Link2 className="h-2.5 w-2.5" />
+                              {r.sgcOrigemVinculo === "RASCUNHO" ? "SGC Rascunho" : "SGC"}{" "}
+                              {r.sgcNumeroContrato || ""}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         {r.valorReferencia != null && (
                           <span className="text-[11px] font-semibold text-slate-700">
-                            {brl(r.valorReferencia)}
+                            {brl(r.sgcValorAnualizado && r.sgcValorAnualizado > 0 ? r.sgcValorAnualizado : r.valorReferencia)}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => abrirModalSgc(r)}
+                          className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-1 text-indigo-700 hover:bg-indigo-100"
+                          title="Vincular / gerenciar contrato SGC"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => abrirModalEditar(r)}
@@ -993,6 +1192,188 @@ export default function DemandasRecorrentesClient({
               Nenhuma demanda recorrente cadastrada para os filtros informados.
             </div>
           )}
+        </div>
+      )}
+
+      {/* MODAL VÍNCULO BIDIRECIONAL PCA ↔ SGC */}
+      {modalSgcRecorrente && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <Link2 className="h-4 w-4 text-indigo-700" />
+                  Vincular Demanda Recorrente ao SGC (Ida e Volta)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  <strong>{modalSgcRecorrente.titulo}</strong> · {modalSgcRecorrente.unidadeNome} ({modalSgcRecorrente.categoriaNome})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalSgcRecorrente(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(modalSgcRecorrente.sgcContratoId || modalSgcRecorrente.sgcRascunhoId) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-950">
+                <div>
+                  <span className="font-bold">Vínculo atual: </span>
+                  {modalSgcRecorrente.sgcOrigemVinculo === "RASCUNHO" ? "Rascunho SGC" : "Contrato SGC"}{" "}
+                  <strong>{modalSgcRecorrente.sgcNumeroContrato || "S/N"}</strong>
+                  {modalSgcRecorrente.sgcFornecedorNome ? ` — ${modalSgcRecorrente.sgcFornecedorNome}` : ""}
+                  {modalSgcRecorrente.sgcVigenciaFim
+                    ? ` · Vigência até ${formatarDataPtBr(modalSgcRecorrente.sgcVigenciaFim)}`
+                    : ""}
+                </div>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => handleVincularSgc(modalSgcRecorrente.id, null)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Link2Off className="h-3.5 w-3.5" />
+                  Desvincular
+                </button>
+              </div>
+            )}
+
+            {!sgcConectado ? (
+              <div className="my-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-center text-xs text-amber-900">
+                Não foi possível carregar a lista de contratos do SGC neste momento. Tente recarregar a página em instantes.
+              </div>
+            ) : (
+              <>
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={buscaSgc}
+                      onChange={(e) => setBuscaSgc(e.target.value)}
+                      placeholder="Buscar no SGC por nº contrato, fornecedor, CNPJ, SEI ou objeto..."
+                      className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
+                    {(["TODOS", "CONTRATO", "RASCUNHO"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setFiltroOrigemSgc(t)}
+                        className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                          filtroOrigemSgc === t
+                            ? "bg-white text-[#003366] shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {t === "TODOS"
+                          ? `Todos (${sgcOpcoes.length})`
+                          : t === "CONTRATO"
+                            ? `Ativos (${sgcOpcoes.filter((o) => o.origem === "CONTRATO").length})`
+                            : `Rascunhos (${sgcOpcoes.filter((o) => o.origem === "RASCUNHO").length})`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex-1 space-y-2 overflow-y-auto pr-1">
+                  {sgcOpcoesFiltradas.map((op) => {
+                    const jaSelecionado =
+                      (op.origem === "CONTRATO" && modalSgcRecorrente.sgcContratoId === op.id) ||
+                      (op.origem === "RASCUNHO" && modalSgcRecorrente.sgcRascunhoId === op.id);
+                    const vinculadoOutra =
+                      Boolean(op.pcaRecorrenteId) && op.pcaRecorrenteId !== modalSgcRecorrente.id;
+
+                    return (
+                      <div
+                        key={`${op.origem}-${op.id}`}
+                        className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-xs sm:flex-row sm:items-center ${
+                          jaSelecionado
+                            ? "border-indigo-400 bg-indigo-50/70"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                op.origem === "RASCUNHO"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {op.origem === "RASCUNHO" ? "Rascunho SGC" : "Ativo SGC"}
+                            </span>
+                            <span className="font-bold text-slate-900">
+                              {op.numeroContrato}
+                            </span>
+                            {op.processoSeiMae && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                SEI {op.processoSeiMae}
+                              </span>
+                            )}
+                            {vinculadoOutra && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                Vinculado a: {op.pcaRecorrenteTitulo || "outra recorrência"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-semibold text-slate-800 truncate">
+                            {op.fornecedorNome}
+                            {op.fornecedorCnpj ? ` (${op.fornecedorCnpj})` : ""}
+                          </div>
+                          {op.objeto && (
+                            <p className="line-clamp-2 text-[11px] text-slate-600">{op.objeto}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                            {op.vigenciaFim && (
+                              <span>
+                                Vigência: {formatarDataPtBr(op.vigenciaInicio)} a{" "}
+                                <strong>{formatarDataPtBr(op.vigenciaFim)}</strong>
+                              </span>
+                            )}
+                            <span className="font-semibold text-slate-700">
+                              {op.valorGlobal === 0
+                                ? "Sem ônus (Cessão)"
+                                : `Anual: ${brl(op.valorAnualizado)} · Total: ${brl(op.valorGlobal)}`}
+                            </span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isPending || jaSelecionado}
+                          onClick={() =>
+                            handleVincularSgc(modalSgcRecorrente.id, {
+                              alvoTipo: op.origem,
+                              alvoId: op.id,
+                            })
+                          }
+                          className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                            jaSelecionado
+                              ? "bg-emerald-600 text-white opacity-90"
+                              : "bg-[#003366] text-white hover:bg-[#002855] disabled:opacity-50"
+                          }`}
+                        >
+                          {jaSelecionado ? "Vinculado" : isPending ? "Salvando..." : "Vincular"}
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {sgcOpcoesFiltradas.length === 0 && (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                      Nenhum contrato ou rascunho encontrado no SGC para essa busca.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 

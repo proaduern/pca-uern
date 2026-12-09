@@ -681,6 +681,22 @@ model DemandaRecorrente {
   origemDfdId         String?
   ordem               Int                      @default(0)
   observacoes         String?                  @db.Text
+
+  // Ponte bidirecional PCA ↔ SGC (Contrato ativo ou Rascunho SGC)
+  sgcContratoId       String?
+  sgcRascunhoId       String?
+  sgcOrigemVinculo    String?                  // CONTRATO | RASCUNHO
+  sgcNumeroContrato   String?
+  sgcProcessoSei      String?
+  sgcFornecedorNome   String?
+  sgcFornecedorCnpj   String?
+  sgcStatusContrato   String?                  // ATIVO | RASCUNHO | SUSPENSO | ENCERRADO | RESCINDIDO
+  sgcVigenciaInicio   DateTime?                @db.Date
+  sgcVigenciaFim      DateTime?                @db.Date
+  sgcValorAnualizado  Decimal?                 @db.Decimal(16, 2)
+  sgcAnosVigencia     Int?
+  sgcSincronizadoEm   DateTime?
+
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 
@@ -689,6 +705,8 @@ model DemandaRecorrente {
   @@index([categoriaId])
   @@index([unidadeId])
   @@index([ativo])
+  @@index([sgcContratoId])
+  @@index([sgcRascunhoId])
 }
 
 enum TipoItemDfd {

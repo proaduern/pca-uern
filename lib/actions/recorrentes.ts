@@ -21,6 +21,23 @@ export interface ResultadoRecorrenteAction {
   mensagem?: string;
   criados?: number;
   jaExistentes?: number;
+  atualizados?: number;
+}
+
+function getSgcInteropConfig() {
+  const sgcBaseUrl = (
+    process.env.SGC_API_URL || "https://sgc-uern.vercel.app"
+  ).replace(/\/$/, "");
+  const serviceKey =
+    process.env.PROAD_SERVICE_KEY ||
+    "proad_interop_internal_service_key_2026_uern";
+  return { sgcBaseUrl, serviceKey };
+}
+
+function parseDateSafe(val: unknown): Date | null {
+  if (!val) return null;
+  const d = new Date(String(val));
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 export async function salvarDemandaRecorrenteAction(dados: {
@@ -250,5 +267,290 @@ export async function aplicarCargaInicialRecorrentesAction(): Promise<ResultadoR
     criados: res.criados,
     jaExistentes: res.jaExistentes,
     mensagem: `Carga conciliada aplicada: ${res.criados} modelo(s) cadastrado(s), ${res.jaExistentes} já existente(s), ${res.ajustesCatalogo.length} ajuste(s) no catálogo.`,
+  };
+}
+
+/**
+ * Vincula ou desvincula uma Demanda Recorrente do PCA a um Contrato ativo
+ * ou Rascunho de Contrato no SGC (ponte bidirecional PCA ↔ SGC).
+ */
+export async function vincularSgcDemandaRecorrenteAction(
+  recorrenteId: string,
+  alvo: { alvoTipo: "CONTRATO" | "RASCUNHO"; alvoId: string } | null,
+): Promise<ResultadoRecorrenteAction> {
+  await exigirAdmin();
+
+  const rec = await prisma.demandaRecorrente.findUnique({
+    where: { id: recorrenteId },
+    include: {
+      categoria: { select: { nome: true } },
+      unidade: { select: { nome: true } },
+    },
+  });
+  if (!rec) return { erro: "Demanda recorrente não encontrada." };
+
+  const { sgcBaseUrl, serviceKey } = getSgcInteropConfig();
+
+  // Desvincular anterior no SGC se houver vínculo prévio (ou se alvo === null)
+  const alvoAnteriorTipo = rec.sgcContratoId
+    ? "CONTRATO"
+    : rec.sgcRascunhoId
+      ? "RASCUNHO"
+      : null;
+  const alvoAnteriorId = rec.sgcContratoId || rec.sgcRascunhoId || null;
+
+  if (
+    alvoAnteriorTipo &&
+    alvoAnteriorId &&
+    (!alvo || alvo.alvoId !== alvoAnteriorId || alvo.alvoTipo !== alvoAnteriorTipo)
+  ) {
+    try {
+      await fetch(
+        `${sgcBaseUrl}/api/integracao/pca/vincular-recorrente?alvoTipo=${alvoAnteriorTipo}&alvoId=${encodeURIComponent(
+          alvoAnteriorId,
+        )}&pcaRecorrenteId=${encodeURIComponent(rec.id)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${serviceKey}` },
+          cache: "no-store",
+        },
+      );
+    } catch (err) {
+      console.warn("[PCA -> SGC] Aviso ao desvincular alvo anterior:", err);
+    }
+  }
+
+  if (!alvo) {
+    await prisma.demandaRecorrente.update({
+      where: { id: rec.id },
+      data: {
+        sgcContratoId: null,
+        sgcRascunhoId: null,
+        sgcOrigemVinculo: null,
+        sgcNumeroContrato: null,
+        sgcProcessoSei: null,
+        sgcFornecedorNome: null,
+        sgcFornecedorCnpj: null,
+        sgcStatusContrato: null,
+        sgcVigenciaInicio: null,
+        sgcVigenciaFim: null,
+        sgcValorAnualizado: null,
+        sgcAnosVigencia: null,
+        sgcSincronizadoEm: null,
+      },
+    });
+    revalidatePath("/admin/recorrentes");
+    revalidatePath("/admin/pca");
+    return {
+      ok: true,
+      mensagem: `Vínculo com o SGC removido da demanda "${rec.titulo}".`,
+    };
+  }
+
+  // Envia vínculo bidirecional ao SGC e obtém snapshot atualizado
+  let snapshot: any = null;
+  try {
+    const resSgc = await fetch(
+      `${sgcBaseUrl}/api/integracao/pca/vincular-recorrente`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${serviceKey}`,
+        },
+        body: JSON.stringify({
+          alvoTipo: alvo.alvoTipo,
+          alvoId: alvo.alvoId,
+          pcaRecorrenteId: rec.id,
+          pcaRecorrenteTitulo: rec.titulo,
+          pcaRecorrenteCategoria: rec.categoria.nome,
+          pcaRecorrenteUnidade: rec.unidade.nome,
+        }),
+        cache: "no-store",
+      },
+    );
+    const dataSgc = await resSgc.json().catch(() => ({}));
+    if (!resSgc.ok || !dataSgc.snapshot) {
+      return {
+        erro:
+          dataSgc.error ||
+          `Não foi possível registrar o vínculo no SGC (HTTP ${resSgc.status}).`,
+      };
+    }
+    snapshot = dataSgc.snapshot;
+  } catch (err: any) {
+    return {
+      erro: `Falha de comunicação com o SGC: ${err?.message || "servidor indisponível"}.`,
+    };
+  }
+
+  await prisma.demandaRecorrente.update({
+    where: { id: rec.id },
+    data: {
+      sgcContratoId: snapshot.contratoId ? String(snapshot.contratoId) : null,
+      sgcRascunhoId: snapshot.rascunhoId ? String(snapshot.rascunhoId) : null,
+      sgcOrigemVinculo: snapshot.origem === "RASCUNHO" ? "RASCUNHO" : "CONTRATO",
+      sgcNumeroContrato: snapshot.numeroContrato
+        ? String(snapshot.numeroContrato)
+        : null,
+      sgcProcessoSei: snapshot.processoSeiMae
+        ? String(snapshot.processoSeiMae)
+        : null,
+      sgcFornecedorNome: snapshot.fornecedorNome
+        ? String(snapshot.fornecedorNome)
+        : null,
+      sgcFornecedorCnpj: snapshot.fornecedorCnpj
+        ? String(snapshot.fornecedorCnpj)
+        : null,
+      sgcStatusContrato: snapshot.statusContrato
+        ? String(snapshot.statusContrato)
+        : null,
+      sgcVigenciaInicio: parseDateSafe(snapshot.vigenciaInicio),
+      sgcVigenciaFim: parseDateSafe(snapshot.vigenciaFim),
+      sgcValorAnualizado:
+        snapshot.valorAnualizado != null && !Number.isNaN(Number(snapshot.valorAnualizado))
+          ? Number(snapshot.valorAnualizado)
+          : null,
+      sgcAnosVigencia:
+        snapshot.anosVigenciaAcumulados != null &&
+        !Number.isNaN(Number(snapshot.anosVigenciaAcumulados))
+          ? Number(snapshot.anosVigenciaAcumulados)
+          : null,
+      sgcSincronizadoEm: new Date(),
+    },
+  });
+
+  revalidatePath("/admin/recorrentes");
+  revalidatePath("/admin/pca");
+  return {
+    ok: true,
+    mensagem: `Vínculo bidirecional estabelecido com ${
+      snapshot.origem === "RASCUNHO" ? "Rascunho" : "Contrato"
+    } ${snapshot.numeroContrato || ""} (${snapshot.fornecedorNome || "SGC"}).`,
+  };
+}
+
+/**
+ * Sincroniza em lote todas as Demandas Recorrentes vinculadas ao SGC
+ * (atualiza vigência, valor anualizado, status e promove rascunhos efetivados).
+ */
+export async function sincronizarTodasRecorrentesComSgcAction(): Promise<ResultadoRecorrenteAction> {
+  await exigirAdmin();
+  const { sgcBaseUrl, serviceKey } = getSgcInteropConfig();
+
+  let dataSgc: any = null;
+  try {
+    const res = await fetch(
+      `${sgcBaseUrl}/api/integracao/contratos-continuos?incluirTodosAtivos=1&incluirRascunhos=1`,
+      {
+        headers: { Authorization: `Bearer ${serviceKey}` },
+        cache: "no-store",
+      },
+    );
+    if (!res.ok) {
+      return { erro: `SGC retornou erro HTTP ${res.status} ao sincronizar.` };
+    }
+    dataSgc = await res.json();
+  } catch (err: any) {
+    return {
+      erro: `Não foi possível consultar o SGC agora: ${err?.message || "sem resposta"}.`,
+    };
+  }
+
+  const contratos: any[] = dataSgc.todosContratosContinuados || dataSgc.contratos || [];
+  const rascunhos: any[] = dataSgc.rascunhosDisponiveis || [];
+
+  const contratoPorId = new Map(contratos.map((c) => [String(c.id), c]));
+  const contratoPorRecId = new Map(
+    contratos
+      .filter((c) => c.pcaRecorrenteId)
+      .map((c) => [String(c.pcaRecorrenteId), c]),
+  );
+  const rascunhoPorId = new Map(rascunhos.map((r) => [String(r.id), r]));
+
+  const vinculadas = await prisma.demandaRecorrente.findMany({
+    where: {
+      OR: [
+        { sgcContratoId: { not: null } },
+        { sgcRascunhoId: { not: null } },
+      ],
+    },
+  });
+
+  let atualizados = 0;
+  for (const rec of vinculadas) {
+    // 1. Verifica se há contrato ativo direto ou recém-promovido
+    const cAtivo =
+      (rec.sgcContratoId ? contratoPorId.get(rec.sgcContratoId) : null) ||
+      contratoPorRecId.get(rec.id) ||
+      null;
+
+    if (cAtivo) {
+      await prisma.demandaRecorrente.update({
+        where: { id: rec.id },
+        data: {
+          sgcContratoId: String(cAtivo.id),
+          sgcRascunhoId: null,
+          sgcOrigemVinculo: "CONTRATO",
+          sgcNumeroContrato: cAtivo.numeroContrato || rec.sgcNumeroContrato,
+          sgcProcessoSei: cAtivo.processoSeiMae || rec.sgcProcessoSei,
+          sgcFornecedorNome: cAtivo.fornecedor?.razaoSocial || rec.sgcFornecedorNome,
+          sgcFornecedorCnpj: cAtivo.fornecedor?.cnpj || rec.sgcFornecedorCnpj,
+          sgcStatusContrato: cAtivo.status || "ATIVO",
+          sgcVigenciaInicio: parseDateSafe(cAtivo.vigenciaInicio) ?? rec.sgcVigenciaInicio,
+          sgcVigenciaFim: parseDateSafe(cAtivo.vigenciaFim) ?? rec.sgcVigenciaFim,
+          sgcValorAnualizado:
+            cAtivo.valorAnualizadoEstimado != null
+              ? Number(cAtivo.valorAnualizadoEstimado)
+              : rec.sgcValorAnualizado,
+          sgcAnosVigencia:
+            cAtivo.anosVigenciaAcumulados != null
+              ? Number(cAtivo.anosVigenciaAcumulados)
+              : rec.sgcAnosVigencia,
+          sgcSincronizadoEm: new Date(),
+        },
+      });
+      atualizados++;
+      continue;
+    }
+
+    // 2. Verifica rascunho ainda em andamento
+    if (rec.sgcRascunhoId) {
+      const rObj = rascunhoPorId.get(rec.sgcRascunhoId);
+      if (rObj) {
+        await prisma.demandaRecorrente.update({
+          where: { id: rec.id },
+          data: {
+            sgcOrigemVinculo: "RASCUNHO",
+            sgcNumeroContrato: rObj.numeroContrato || rec.sgcNumeroContrato,
+            sgcProcessoSei: rObj.processoSeiMae || rec.sgcProcessoSei,
+            sgcFornecedorNome: rObj.fornecedorNome || rec.sgcFornecedorNome,
+            sgcFornecedorCnpj: rObj.fornecedorCnpj || rec.sgcFornecedorCnpj,
+            sgcStatusContrato: "RASCUNHO",
+            sgcVigenciaInicio: parseDateSafe(rObj.vigenciaInicio) ?? rec.sgcVigenciaInicio,
+            sgcVigenciaFim: parseDateSafe(rObj.vigenciaFim) ?? rec.sgcVigenciaFim,
+            sgcValorAnualizado:
+              rObj.valorAnualizadoEstimado != null
+                ? Number(rObj.valorAnualizadoEstimado)
+                : rec.sgcValorAnualizado,
+            sgcAnosVigencia:
+              rObj.anosVigencia != null ? Number(rObj.anosVigencia) : rec.sgcAnosVigencia,
+            sgcSincronizadoEm: new Date(),
+          },
+        });
+        atualizados++;
+      }
+    }
+  }
+
+  revalidatePath("/admin/recorrentes");
+  revalidatePath("/admin/pca");
+  return {
+    ok: true,
+    atualizados,
+    mensagem:
+      vinculadas.length === 0
+        ? "Nenhuma demanda recorrente está vinculada ao SGC ainda. Use o botão \"Vincular SGC\" nas linhas desejadas."
+        : `Sincronização concluída: ${atualizados} de ${vinculadas.length} demanda(s) recorrente(s) atualizada(s) com o SGC.`,
   };
 }

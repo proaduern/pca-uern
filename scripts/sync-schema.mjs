@@ -52,6 +52,22 @@ const COLUNAS_DFD = [
   `"revisadoAposGeracao" BOOLEAN NOT NULL DEFAULT true`,
 ];
 
+const COLUNAS_DEMANDA_RECORRENTE = [
+  `"sgcContratoId" TEXT`,
+  `"sgcRascunhoId" TEXT`,
+  `"sgcOrigemVinculo" TEXT`,
+  `"sgcNumeroContrato" TEXT`,
+  `"sgcProcessoSei" TEXT`,
+  `"sgcFornecedorNome" TEXT`,
+  `"sgcFornecedorCnpj" TEXT`,
+  `"sgcStatusContrato" TEXT`,
+  `"sgcVigenciaInicio" DATE`,
+  `"sgcVigenciaFim" DATE`,
+  `"sgcValorAnualizado" DECIMAL(16,2)`,
+  `"sgcAnosVigencia" INTEGER`,
+  `"sgcSincronizadoEm" TIMESTAMP(3)`,
+];
+
 const COLUNAS_ITEM_TECNICO = [
   `"valorUnitarioHomologado" DECIMAL(14,2)`,
   `"fornecedorVencedorCnpj" TEXT`,
@@ -190,6 +206,12 @@ export async function syncSchema() {
     await executarSilencioso(`ALTER TABLE IF EXISTS "Dfd" ADD COLUMN IF NOT EXISTS ${col};`);
     await executarSilencioso(`ALTER TABLE IF EXISTS public."Dfd" ADD COLUMN IF NOT EXISTS ${col};`);
     await executarSilencioso(`ALTER TABLE IF EXISTS pca."Dfd" ADD COLUMN IF NOT EXISTS ${col};`);
+  }
+
+  for (const col of COLUNAS_DEMANDA_RECORRENTE) {
+    await executarSilencioso(`ALTER TABLE IF EXISTS "DemandaRecorrente" ADD COLUMN IF NOT EXISTS ${col};`);
+    await executarSilencioso(`ALTER TABLE IF EXISTS public."DemandaRecorrente" ADD COLUMN IF NOT EXISTS ${col};`);
+    await executarSilencioso(`ALTER TABLE IF EXISTS pca."DemandaRecorrente" ADD COLUMN IF NOT EXISTS ${col};`);
   }
 
   for (const col of COLUNAS_ITEM_TECNICO) {

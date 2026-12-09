@@ -157,18 +157,46 @@ export async function gerarRascunhosRecorrentesParaPca(
             ? origemMap.get(modelo.origemDfdId) ?? null
             : null;
 
-          const tipoDemanda: TipoDemanda = modelo.tipoDemanda ?? origem?.tipoDemanda ?? "RENOVACAO";
-          const justificativa =
-            (modelo.justificativaBase?.trim() || origem?.justificativa?.trim()) ||
-            `Demanda recorrente de competência técnica (${modelo.titulo}) — revisar e atualizar justificativa, quantidades e valores estimados para o exercício de ${ano}.`;
+          const temVinculoSgc = Boolean(modelo.sgcContratoId || modelo.sgcRascunhoId);
+          const atingiuLimiteDecenalSgc =
+            temVinculoSgc && modelo.sgcAnosVigencia != null && modelo.sgcAnosVigencia >= 10;
+
+          const tipoDemanda: TipoDemanda = atingiuLimiteDecenalSgc
+            ? "NOVA"
+            : (modelo.tipoDemanda ?? origem?.tipoDemanda ?? "RENOVACAO");
+
+          const notaSgc = temVinculoSgc
+            ? ` [Vínculo SGC: Contrato ${modelo.sgcNumeroContrato || "S/N"}${
+                modelo.sgcProcessoSei ? ` · SEI ${modelo.sgcProcessoSei}` : ""
+              }${modelo.sgcFornecedorNome ? ` · ${modelo.sgcFornecedorNome}` : ""}${
+                modelo.sgcVigenciaFim
+                  ? ` · Vigência até ${new Date(modelo.sgcVigenciaFim).toLocaleDateString("pt-BR")}`
+                  : ""
+              }${atingiuLimiteDecenalSgc ? " · Limite decenal (10 anos) atingido: abrir nova licitação" : ""}]`
+            : "";
+
+          const justificativaBaseOuOrigem =
+            modelo.justificativaBase?.trim() || origem?.justificativa?.trim();
+          const justificativa = justificativaBaseOuOrigem
+            ? `${justificativaBaseOuOrigem}${notaSgc}`
+            : `Demanda recorrente de competência técnica (${modelo.titulo}) — revisar e atualizar justificativa, quantidades e valores estimados para o exercício de ${ano}.${notaSgc}`;
 
           const tipificacaoId = origem?.tipificacaoId ?? tipificacaoPadrao?.id ?? null;
           const prioridadeId = origem?.prioridadeId ?? prioridadePadrao.id;
 
+          const dataReferenciaSgc = temVinculoSgc ? modelo.sgcVigenciaFim : null;
           const dataBase =
             tipoDemanda === "RENOVACAO"
-              ? ajustarDataParaAno(origem?.dataRenovacao ?? origem?.dataEntrega, ano, tipoDemanda)
-              : ajustarDataParaAno(origem?.dataEntrega ?? origem?.dataRenovacao, ano, tipoDemanda);
+              ? ajustarDataParaAno(
+                  dataReferenciaSgc ?? origem?.dataRenovacao ?? origem?.dataEntrega,
+                  ano,
+                  tipoDemanda,
+                )
+              : ajustarDataParaAno(
+                  dataReferenciaSgc ?? origem?.dataEntrega ?? origem?.dataRenovacao,
+                  ano,
+                  tipoDemanda,
+                );
 
           const tipoItemCategoria: TipoItemDfd =
             modelo.categoria.tipo === "MATERIAL" ? "MATERIAL" : "SERVICO";
@@ -220,12 +248,21 @@ export async function gerarRascunhosRecorrentesParaPca(
                 null
               : null;
 
+            const valorSgcAnual =
+              temVinculoSgc &&
+              modelo.sgcValorAnualizado != null &&
+              Number(modelo.sgcValorAnualizado) > 0
+                ? Number(modelo.sgcValorAnualizado)
+                : null;
+
             const valorRef =
-              modelo.valorReferencia != null
-                ? Number(modelo.valorReferencia)
-                : itemOrigemRef
-                  ? Number(itemOrigemRef.valorTotal)
-                  : 0;
+              valorSgcAnual != null
+                ? valorSgcAnual
+                : modelo.valorReferencia != null
+                  ? Number(modelo.valorReferencia)
+                  : itemOrigemRef
+                    ? Number(itemOrigemRef.valorTotal)
+                    : 0;
 
             const usaModoValor =
               modelo.categoria.tipo === "SERVICO" &&
